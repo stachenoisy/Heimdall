@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="852" viewBox="0 0 980 852" role="img" aria-label="Heimdall CLI repair session demo">
+  <defs>
+    <linearGradient id="term-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#11161f"/>
+      <stop offset="100%" stop-color="#0b0f17"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="979" height="851" rx="12" fill="url(#term-bg)" stroke="#263042"/>
+  <path d="M 1 12 Q 1 1 12 1 L 968 1 Q 979 1 979 12 L 979 44 L 1 44 Z" fill="#161d29"/>
+  <line x1="1" y1="44" x2="979" y2="44" stroke="#263042"/>
+  <circle cx="22" cy="22" r="6" fill="#ff5f56"/>
+  <circle cx="42" cy="22" r="6" fill="#ffbd2e"/>
+  <circle cx="62" cy="22" r="6" fill="#27c93f"/>
+  <text x="490" y="27" text-anchor="middle" fill="#9ca3af" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="600">heimdall — ./examples/rate-limiter --dry-run</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" xml:space="preserve">
+    <text x="28" y="68" font-weight="600"><tspan fill="#38bdf8">$</tspan> <tspan fill="#f3f4f6">heimdall ./examples/rate-limiter --cmd &quot;node --test&quot; --dry-run</tspan></text>
+    <text x="28" y="88"> </text>
+    <text x="28" y="108"><tspan fill="#38bdf8" font-weight="700">Heimdall</tspan><tspan fill="#d1d5db"> </tspan><tspan fill="#d1d5db" opacity="0.72">run=ba8d6e9e-0fcd-4064-8faf-3fd3e0da70d3</tspan><tspan fill="#d1d5db"> target=./examples/rate-limiter model=gemini-3.8-flash sandbox=local</tspan><tspan fill="#fbbf24"> [dry-run]</tspan></text>
+    <text x="28" y="128"><tspan fill="#d1d5db">Initial check: </tspan><tspan fill="#f87171">FAIL (exit 1)</tspan><tspan fill="#d1d5db"> </tspan><tspan fill="#d1d5db" opacity="0.72">(131 ms)</tspan></text>
+    <text x="28" y="148"> </text>
+    <text x="28" y="168"><tspan fill="#d1d5db">[Cycle 1/6]</tspan></text>
+    <text x="28" y="188"><tspan fill="#d1d5db">  </tspan><tspan fill="#d1d5db" opacity="0.72">&lt;-</tspan><tspan fill="#d1d5db"> list_files [</tspan><tspan fill="#4ade80">OK</tspan><tspan fill="#d1d5db">] </tspan><tspan fill="#d1d5db" opacity="0.72">8 ms</tspan></text>
+    <text x="28" y="208"><tspan fill="#d1d5db">  </tspan><tspan fill="#d1d5db" opacity="0.72">&lt;-</tspan><tspan fill="#d1d5db"> read_file [</tspan><tspan fill="#4ade80">OK</tspan><tspan fill="#d1d5db">] </tspan><tspan fill="#d1d5db" opacity="0.72">2 ms</tspan></text>
+    <text x="28" y="228"><tspan fill="#d1d5db">  </tspan><tspan fill="#d1d5db" opacity="0.72">&lt;-</tspan><tspan fill="#d1d5db"> read_file [</tspan><tspan fill="#4ade80">OK</tspan><tspan fill="#d1d5db">] </tspan><tspan fill="#d1d5db" opacity="0.72">1 ms</tspan></text>
+    <text x="28" y="248"> </text>
+    <text x="28" y="268"><tspan fill="#d1d5db">[Cycle 2/6]</tspan></text>
+    <text x="28" y="288"><tspan fill="#d1d5db">  </tspan><tspan fill="#d1d5db" opacity="0.72">&lt;-</tspan><tspan fill="#d1d5db"> edit_file [</tspan><tspan fill="#4ade80">OK</tspan><tspan fill="#d1d5db">] </tspan><tspan fill="#d1d5db" opacity="0.72">4 ms</tspan></text>
+    <text x="28" y="308"><tspan fill="#d1d5db">  Verify: </tspan><tspan fill="#4ade80">PASS</tspan><tspan fill="#d1d5db"> </tspan><tspan fill="#d1d5db" opacity="0.72">(125 ms)</tspan></text>
+    <text x="28" y="328"> </text>
+    <text x="28" y="348"><tspan fill="#d1d5db" font-weight="700">Outcome:</tspan><tspan fill="#d1d5db"> </tspan><tspan fill="#4ade80">DRY_RUN_RESOLVED</tspan><tspan fill="#d1d5db"> </tspan><tspan fill="#d1d5db" opacity="0.72">(277 ms)</tspan></text>
+    <text x="28" y="368"> </text>
+    <text x="28" y="388"><tspan fill="#d1d5db">Patches (1):</tspan></text>
+    <text x="28" y="408"><tspan fill="#d1d5db">  </tspan><tspan fill="#38bdf8">src/limiter.js</tspan><tspan fill="#d1d5db"> </tspan><tspan fill="#d1d5db" opacity="0.72">(modified, +2/-2)</tspan></text>
+    <text x="28" y="428"><tspan fill="#d1d5db">    ===================================================================</tspan></text>
+    <text x="28" y="448"><tspan fill="#d1d5db">    </tspan><tspan fill="#d1d5db" opacity="0.72">--- a/src/limiter.js</tspan></text>
+    <text x="28" y="468"><tspan fill="#d1d5db">    </tspan><tspan fill="#d1d5db" opacity="0.72">+++ b/src/limiter.js</tspan></text>
+    <text x="28" y="488"><tspan fill="#d1d5db">    </tspan><tspan fill="#38bdf8">@@ -22,9 +22,9 @@</tspan></text>
+    <text x="28" y="508"><tspan fill="#d1d5db">         const windowStart = now - this.windowMs;</tspan></text>
+    <text x="28" y="528"><tspan fill="#d1d5db">         const timestamps = this.buckets.get(key) ?? [];</tspan></text>
+    <text x="28" y="548"><tspan fill="#d1d5db">     </tspan></text>
+    <text x="28" y="568"><tspan fill="#d1d5db">    </tspan><tspan fill="#f87171">-    const active = timestamps.filter((ts) =&gt; ts &gt;= windowStart);</tspan></text>
+    <text x="28" y="588"><tspan fill="#d1d5db">    </tspan><tspan fill="#4ade80">+    const active = timestamps.filter((ts) =&gt; ts &gt; windowStart);</tspan></text>
+    <text x="28" y="608"><tspan fill="#d1d5db">     </tspan></text>
+    <text x="28" y="628"><tspan fill="#d1d5db">    </tspan><tspan fill="#f87171">-    if (active.length &gt; this.maxRequests) {</tspan></text>
+    <text x="28" y="648"><tspan fill="#d1d5db">    </tspan><tspan fill="#4ade80">+    if (active.length &gt;= this.maxRequests) {</tspan></text>
+    <text x="28" y="668"><tspan fill="#d1d5db">           this.buckets.set(key, active);</tspan></text>
+    <text x="28" y="688"><tspan fill="#d1d5db">           const retryAfterMs = active[0] + this.windowMs - now;</tspan></text>
+    <text x="28" y="708"><tspan fill="#d1d5db">           return {</tspan></text>
+    <text x="28" y="728"><tspan fill="#d1d5db">    </tspan></text>
+    <text x="28" y="748"> </text>
+    <text x="28" y="768"><tspan fill="#d1d5db" font-weight="700">Tokens:</tspan><tspan fill="#d1d5db"> total=2,610 (prompt=2,050, output=200, thought=360) · </tspan><tspan fill="#d1d5db" font-weight="700">Est. cost:</tspan><tspan fill="#d1d5db"> $0.000427</tspan></text>
+    <text x="28" y="788"> </text>
+    <text x="28" y="808"><tspan fill="#fbbf24">Rollback: reverted 1 file(s) (dry_run_resolved)</tspan></text>
+  </g>
+</svg>

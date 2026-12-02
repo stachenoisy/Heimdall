@@ -1,0 +1,9 @@
+{
+  "name": "heimdall-bench-01-auth-middleware",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

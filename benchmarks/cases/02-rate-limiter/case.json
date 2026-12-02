@@ -1,0 +1,9 @@
+{
+  "id": "02-rate-limiter",
+  "title": "Sliding-Window Rate Limiter Boundary",
+  "category": "concurrency",
+  "difficulty": "easy",
+  "testCommand": "node --test",
+  "maxIterations": 6,
+  "description": "Sliding-window rate limiter suffers from off-by-one window eviction (>= vs >) and limit check (> vs >=)."
+}

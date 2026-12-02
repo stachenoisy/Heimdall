@@ -1,0 +1,9 @@
+{
+  "id": "01-auth-middleware",
+  "title": "RFC 9110 Bearer Token Middleware",
+  "category": "security",
+  "difficulty": "easy",
+  "testCommand": "node --test",
+  "maxIterations": 6,
+  "description": "HTTP Bearer token extraction rejects lowercase/mixed-case schemes and surrounding whitespace per RFC 9110."
+}

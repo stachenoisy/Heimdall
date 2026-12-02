@@ -1,0 +1,9 @@
+{
+  "id": "04-semver-compare",
+  "title": "SemVer Numeric & Prerelease Precedence",
+  "category": "parsing",
+  "difficulty": "medium",
+  "testCommand": "node --test",
+  "maxIterations": 6,
+  "description": "SemVer comparator compares minor/patch components lexicographically and inverts prerelease precedence against release versions."
+}

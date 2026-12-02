@@ -2,6 +2,10 @@ name: "Heimdall Self-Healing Code Repair"
 description: "Diagnoses failing tests, applies minimal deterministic patches in a bounded sandbox, and optionally opens a pull request."
 author: "Heimdall Contributors"
 
+branding:
+  icon: "shield"
+  color: "orange"
+
 inputs:
   target-dir:
     description: "Target repository directory to inspect and repair."

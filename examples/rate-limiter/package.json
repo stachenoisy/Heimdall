@@ -1,0 +1,10 @@
+{
+  "name": "rate-limiter-example",
+  "version": "1.0.0",
+  "private": true,
+  "description": "In-memory sliding-window rate limiter example with boundary and eviction bugs for Heimdall verification",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

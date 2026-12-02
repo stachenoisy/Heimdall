@@ -1,0 +1,9 @@
+{
+  "id": "03-lru-cache",
+  "title": "LRU Cache Order Refresh & Capacity-1 Eviction",
+  "category": "data-structures",
+  "difficulty": "medium",
+  "testCommand": "node --test",
+  "maxIterations": 6,
+  "description": "LRU cache get() fails to refresh recency order and put() uses > instead of >= before insertion, breaking capacity=1 eviction."
+}

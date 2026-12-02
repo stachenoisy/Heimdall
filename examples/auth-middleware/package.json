@@ -1,0 +1,10 @@
+{
+  "name": "auth-middleware-example",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Minimal HTTP Bearer token middleware example with an intentional header parsing bug for Heimdall verification",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "name": "@heimdall/core",
+  "version": "1.1.0",
+  "description": "Autonomous self-healing SRE and code patch engine powered by Google Gemini, Vertex AI, and Ollama",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "heimdall": "./dist/bin/heimdall.js"
+  },
+  "files": [
+    "dist",
+    "action.yml",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "keywords": [
+    "sre",
+    "self-healing",
+    "autonomous-agent",
+    "gemini",
+    "code-repair",
+    "sandbox",
+    "cli",
+    "devtools"
+  ],
+  "scripts": {
+    "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
+    "build": "npm run clean && tsc",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src tests",
+    "format": "biome format --write src tests",
+    "dev": "tsx src/bin/heimdall.ts",
+    "start": "node dist/bin/heimdall.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "bench": "tsx src/bin/heimdall.ts bench"
+  },
+  "dependencies": {
+    "@google/genai": "^2.32.0",
+    "diff": "^9.0.0",
+    "dotenv": "^18.0.9",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^22.13.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^5.0.5"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

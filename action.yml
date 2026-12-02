@@ -1,0 +1,173 @@
+name: "Heimdall Self-Healing Code Repair"
+description: "Diagnoses failing tests, applies minimal deterministic patches in a bounded sandbox, and optionally opens a pull request."
+author: "StacheNoisy"
+
+branding:
+  icon: "shield"
+  color: "orange"
+
+inputs:
+  target-dir:
+    description: "Target repository directory to inspect and repair."
+    required: false
+    default: "."
+  test-command:
+    description: "Test command executed inside the sandbox."
+    required: false
+    default: "npm test"
+  provider:
+    description: "LLM provider: gemini, vertex, or ollama."
+    required: false
+    default: "gemini"
+  model:
+    description: "Model ID to use for repair."
+    required: false
+    default: "gemini-3.8-flash"
+  gemini-api-key:
+    description: "Gemini API key (required when provider is gemini)."
+    required: false
+    default: ""
+  vertex-project:
+    description: "Google Cloud project ID (required when provider is vertex)."
+    required: false
+    default: ""
+  vertex-location:
+    description: "Google Cloud Vertex AI location."
+    required: false
+    default: "us-central1"
+  ollama-base-url:
+    description: "Ollama base URL (when provider is ollama)."
+    required: false
+    default: "http://127.0.0.1:11434"
+  max-iterations:
+    description: "Maximum ReAct repair cycles (1..25)."
+    required: false
+    default: "8"
+  max-token-budget:
+    description: "Maximum token budget across the run (1000..2000000)."
+    required: false
+    default: "250000"
+  command-timeout-ms:
+    description: "Command execution timeout in milliseconds (1000..300000)."
+    required: false
+    default: "60000"
+  sandbox:
+    description: "Sandbox mode: local or docker."
+    required: false
+    default: "local"
+  dry-run:
+    description: "Simulate repair and roll back workspace changes."
+    required: false
+    default: "false"
+  create-pr:
+    description: "Create a pull request when tests pass after patching."
+    required: false
+    default: "false"
+  pr-base:
+    description: "Base branch for generated pull requests."
+    required: false
+    default: "main"
+  pr-draft:
+    description: "Open generated pull requests as drafts."
+    required: false
+    default: "true"
+  github-token:
+    description: "GitHub token used to push repair branches and open pull requests."
+    required: false
+    default: ""
+  report-json:
+    description: "Optional output path for the JSON diagnostic report."
+    required: false
+    default: "heimdall-report.json"
+  report-markdown:
+    description: "Optional output path for the Markdown diagnostic report."
+    required: false
+    default: ""
+  node-version:
+    description: "Node.js version to provision."
+    required: false
+    default: "22"
+
+outputs:
+  outcome:
+    description: "Heimdall repair outcome."
+    value: ${{ steps.run-heimdall.outputs.outcome }}
+  report-json:
+    description: "Path to the generated JSON diagnostic report."
+    value: ${{ steps.run-heimdall.outputs.report_json }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Run Heimdall
+      id: run-heimdall
+      shell: bash
+      env:
+        HEIMDALL_ACTION_PATH: ${{ github.action_path }}
+        INPUT_TARGET_DIR: ${{ inputs.target-dir }}
+        INPUT_TEST_COMMAND: ${{ inputs.test-command }}
+        INPUT_REPORT_JSON: ${{ inputs.report-json }}
+        INPUT_REPORT_MARKDOWN: ${{ inputs.report-markdown }}
+        HEIMDALL_PROVIDER: ${{ inputs.provider }}
+        HEIMDALL_MODEL: ${{ inputs.model }}
+        GEMINI_API_KEY: ${{ inputs.gemini-api-key }}
+        GOOGLE_CLOUD_PROJECT: ${{ inputs.vertex-project }}
+        GOOGLE_CLOUD_LOCATION: ${{ inputs.vertex-location }}
+        OLLAMA_BASE_URL: ${{ inputs.ollama-base-url }}
+        MAX_ITERATIONS: ${{ inputs.max-iterations }}
+        MAX_TOKEN_BUDGET: ${{ inputs.max-token-budget }}
+        COMMAND_TIMEOUT_MS: ${{ inputs.command-timeout-ms }}
+        SANDBOX_MODE: ${{ inputs.sandbox }}
+        HEIMDALL_DRY_RUN: ${{ inputs.dry-run }}
+        HEIMDALL_CREATE_PR: ${{ inputs.create-pr }}
+        HEIMDALL_PR_BASE: ${{ inputs.pr-base }}
+        HEIMDALL_PR_DRAFT: ${{ inputs.pr-draft }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        GITHUB_API_URL: ${{ github.api_url }}
+      run: |
+        set -euo pipefail
+
+        if [ ! -f "$HEIMDALL_ACTION_PATH/dist/bin/heimdall.js" ]; then
+          npm --prefix "$HEIMDALL_ACTION_PATH" ci --ignore-scripts
+          npm --prefix "$HEIMDALL_ACTION_PATH" run build
+        fi
+
+        args=(
+          --target "$INPUT_TARGET_DIR"
+          --cmd "$INPUT_TEST_COMMAND"
+          --format json
+        )
+
+        if [ -n "$INPUT_REPORT_JSON" ]; then
+          args+=(--report-json "$INPUT_REPORT_JSON")
+        fi
+
+        if [ -n "$INPUT_REPORT_MARKDOWN" ]; then
+          args+=(--report-md "$INPUT_REPORT_MARKDOWN")
+        fi
+
+        set +e
+        node "$HEIMDALL_ACTION_PATH/dist/bin/heimdall.js" "${args[@]}"
+        exit_code=$?
+        set -e
+
+        if [ -n "$INPUT_REPORT_JSON" ] && [ -f "$INPUT_REPORT_JSON" ]; then
+          outcome="$(node -e 'const fs = require("node:fs"); const data = JSON.parse(fs.readFileSync(process.env.INPUT_REPORT_JSON, "utf8")); process.stdout.write(String(data.outcome ?? "unknown"));')"
+          {
+            echo "outcome=$outcome"
+            echo "report_json=$INPUT_REPORT_JSON"
+          } >> "$GITHUB_OUTPUT"
+        else
+          {
+            echo "outcome=unknown"
+            echo "report_json="
+          } >> "$GITHUB_OUTPUT"
+        fi
+
+        exit "$exit_code"

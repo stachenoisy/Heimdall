@@ -1,0 +1,9 @@
+{
+  "id": "05-retry-backoff",
+  "title": "Retry Backoff Predicate & AbortSignal Cancellation",
+  "category": "resilience",
+  "difficulty": "medium",
+  "testCommand": "node --test",
+  "maxIterations": 6,
+  "description": "Retry helper ignores shouldRetry(err) returning false and fails to check AbortSignal before attempts or during backoff delays."
+}

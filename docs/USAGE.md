@@ -62,7 +62,7 @@ When the first argument is omitted, a path, or a flag (e.g., `heimdall ./repo --
 | `-q, --quiet` | - | `false` | Suppress progress lines (summary/JSON still emitted). |
 | `-v, --verbose` | - | `false` | Print model thoughts and tool-call argument previews. |
 | `-h, --help` | - | - | Show help text and exit `0`. |
-| `-V, --version` | - | - | Print `heimdall 1.1.0` and exit `0`. |
+| `-V, --version` | - | - | Print `heimdall 1.2.0` and exit `0`. |
 
 ### `mcp`, `observe`, and `bench` Flags
 

@@ -24,7 +24,7 @@ import { isNarrowVerificationCommand } from "../security/verification.js";
 import type { ProviderName, RepairOutcome, RepairReport } from "../types.js";
 import { openRepairPullRequest } from "../vcs/github-pr.js";
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 
 function outcomeToExitCode(outcome: RepairOutcome): number {
   switch (outcome) {

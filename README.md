@@ -14,8 +14,8 @@ Autonomous self-healing SRE and code-repair platform powered by Google Gemini, V
 
 ## Platform Capabilities (v1.1)
 
-- **Autonomous Repair CLI (`heimdall [repair]`):** Bounded ReAct loop (`RepairEngine`) with `PathGuard` canonical `realpath`/`lstat` boundaries, pre-mutation `WorkspaceTransaction` snapshots, automatic rollback, and zero-JavaScript CSP-locked HTML/Markdown/JSON reports.
-- **GitHub Action & Draft PR Bot (`action.yml`, `--create-pr`):** Composite GitHub Action with `env:`-only input binding and automated `heimdall/fix-*` branch, commit, push, and draft PR creation (`GitRepository`, `GitHubPrClient`).
+- **Autonomous Repair CLI (`heimdall [repair]`):** Bounded ReAct loop (`RepairEngine`) with `PathGuard` canonical `realpath`/`lstat` boundaries, `WriteScopeGuard` out-of-repo state blocking and per-repo write allowlists, `--verify-cmd` regression gating, pre-mutation `WorkspaceTransaction` snapshots, automatic rollback, and zero-JavaScript CSP-locked HTML/Markdown/JSON reports.
+- **GitHub Action & Draft PR Bot (`action.yml`, `--create-pr`):** Composite GitHub Action with `env:`-only input binding and automated `heimdall/fix-*` branch, commit, push, and draft PR creation (`GitRepository`, `GitHubPrClient`) embedding a `Safety & Verification Evidence` section in every PR body.
 - **MCP Stdio Server (`heimdall mcp`):** JSON-RPC 2.0 stdio server (`protocolVersion: "2024-11-05"`) exposing 8 security-bounded workspace tools (`heimdall_list_files` through `heimdall_rollback`) for IDE and agent integrations.
 - **Multi-Provider LLM Registry (`gemini`, `vertex`, `ollama`):** Switch seamlessly between Gemini Developer API, Google Cloud Vertex AI, and self-hosted Ollama, or register custom backends via `registerProvider()`.
 - **HMAC Webhook & Docker Observer (`heimdall observe`):** Always-on daemon with `crypto.timingSafeEqual` HMAC-SHA256 webhook validation, debounced single-flight `RepairJobQueue`, and `docker events` (`die`/`oom`) container monitoring.
@@ -94,6 +94,15 @@ node dist/bin/heimdall.js /tmp/rate-limiter-work \
 
 ![Heimdall HTML Diagnostic Report Preview](docs/assets/report-preview.png)
 
+## Sandbox Boundaries & Out-of-Repo State
+
+Heimdall separates what the agent can touch from what a transactional rollback can actually undo:
+
+- **What "canonical" means:** `PathGuard` resolves `targetDir` once with `fs.realpath` and walks every path segment with `lstat` (blocking traversal, outside-root symlinks, write symlinks/hardlinks, NTFS ADS, Windows device names, and sensitive files like `.git`, `node_modules`, `.env*`, keys, and credentials). Commands are never model-chosen: `run_tests` takes zero arguments and executes only the operator's `testCommand`. Operators can further restrict writes to specific globs with `--write-allow` (for example `--write-allow "src/**" --write-allow "tests/**"`).
+- **Out-of-repo state escalation (`--stateful-mode`):** `WorkspaceTransaction` rolls back workspace files, not external systems. It cannot undo an applied migration, a Terraform change, a CI pipeline edit, or a queue config once merged. By default (`--stateful-mode block`), any write touching built-in or custom stateful globs (`**/migrations/**`, `*.sql`, `*.prisma`, `**/infra/**`, `*.tf`, `Dockerfile*`, `docker-compose*`, `**/k8s/**`, `**/.github/workflows/**`, `**/queues/**`, production configs) is refused, all prior edits are rolled back, no PR is opened, and Heimdall exits with `escalated` (exit code `3`). Use `--stateful-mode flag` to allow such edits with prominent warnings in the PR body, or `--stateful-ignore <glob>` to exempt specific paths.
+- **Neighbour-breakage verification gate (`--verify-cmd`):** When `--cmd` targets a single failing test, pass `--verify-cmd` with the full suite (e.g., `npm test`). In the default `--verification-mode gate`, both commands must pass before a repair resolves; regressions in neighbouring tests are fed back into the loop or rolled back. Use `--verification-mode warn` to report verify failures as warnings instead of blocking. Narrow verification commands always trigger a warning in CLI output and reports.
+- **Local vs. Docker sandbox:** In `local` mode, side effects of the operator's own test command (local DB writes, caches) are not rolled back by `WorkspaceTransaction` and emit a startup warning. Use `--sandbox docker` (`--network=none`, `--cap-drop=ALL`) for network-isolated runs. Every report and draft PR includes a **Safety & Verification Evidence** section showing the sandbox mode, exact commands executed, verification scope, write allowlist, stateful path hits, and rollback status.
+
 ## Gemini Model Selection & Cost Guide
 
 Heimdall targets modern Gemini models via `@google/genai`, preserves reasoning thought signatures across tool-calling turns, and enforces strict token ceilings via `BudgetTracker`.
@@ -130,7 +139,13 @@ heimdall bench [options]
 | Flag | Environment Variable | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `-t, --target <dir>` | `TARGET_DIR` | `.` | Target repository directory (also accepted as positional argument). |
-| `-c, --cmd <command>` | `TEST_CMD` | `npm test` | Operator-configured verification command executed in the sandbox. |
+| `-c, --cmd <command>` | `TEST_CMD` | `npm test` | Operator-configured test command executed in the sandbox. |
+| `--verify-cmd <command>` | `HEIMDALL_VERIFY_CMD` | `--cmd` | Final verification gate command (for example the full test suite). |
+| `--verification-mode <m>` | `HEIMDALL_VERIFICATION_MODE` | `gate` | `gate` (verify command must pass) or `warn` (report only). |
+| `--write-allow <glob>` | `HEIMDALL_WRITE_ALLOWLIST` | - | Optional per-repo glob allowlist restricting agent writes (repeatable). |
+| `--stateful-mode <mode>` | `HEIMDALL_STATEFUL_PATH_MODE` | `block` | Out-of-repo stateful paths: `block` (escalate), `flag`, or `off`. |
+| `--stateful-path <glob>` | `HEIMDALL_STATEFUL_PATHS` | - | Extra stateful glob appended to built-in defaults (repeatable). |
+| `--stateful-ignore <glob>` | `HEIMDALL_STATEFUL_IGNORE` | - | Glob exempted from stateful classification (repeatable). |
 | `--provider <name>` | `HEIMDALL_PROVIDER` | `gemini` | LLM backend: `gemini`, `vertex`, or `ollama`. |
 | `-m, --model <name>` | `HEIMDALL_MODEL` | `gemini-3.8-flash` | Model ID (`qwen2.5-coder:14b` default when `provider=ollama`). |
 | `--api-key <key>` | `GEMINI_API_KEY` | - | Gemini API key (`GOOGLE_API_KEY` also supported; prefer env vars). |
@@ -165,6 +180,7 @@ See [`docs/USAGE.md`](docs/USAGE.md) for the complete option reference across al
 | `0` | Tests already passed, repair resolved, dry-run repair resolved with clean rollback, or clean shutdown |
 | `1` | Unresolved after `maxIterations`, `token_budget_exceeded`, benchmark failure, or runtime error |
 | `2` | Invalid CLI arguments or configuration (`ConfigError`) |
+| `3` | Escalated: repair required a stateful (out-of-repo) path in `block` mode (refused and rolled back) |
 | `130` | Interrupted via `SIGINT` or `SIGTERM` (workspace rolled back) |
 
 ## Programmatic API

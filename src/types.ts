@@ -2,6 +2,66 @@ export type SandboxMode = "local" | "docker";
 export type OutputFormat = "pretty" | "json";
 export type ProviderName = "gemini" | "vertex" | "ollama";
 
+/**
+ * How writes to paths that describe state outside the repository (database
+ * migrations, infrastructure, deployment, CI and queue configuration) are handled.
+ * - `block`: the write is refused and the run escalates to a human (default).
+ * - `flag`: the write is allowed but recorded as an out-of-repo state risk.
+ * - `off`: no classification.
+ */
+export type StatefulPathMode = "block" | "flag" | "off";
+
+/**
+ * How the operator verify command is applied once the test command passes.
+ * - `gate`: the verify command must also pass for the run to count as resolved (default).
+ * - `warn`: a failing verify command is reported as a warning but does not block resolution.
+ */
+export type VerificationMode = "gate" | "warn";
+
+export interface WriteScopeOptions {
+  /** Optional workspace-relative glob allowlist. When set, writes outside it are denied. */
+  readonly writeAllowlist?: readonly string[];
+  readonly statefulPathMode?: StatefulPathMode;
+  /** Extra stateful globs appended to the built-in defaults. */
+  readonly statefulPathPatterns?: readonly string[];
+  /** Globs exempted from stateful classification (for example a source folder named `infra/`). */
+  readonly statefulPathIgnore?: readonly string[];
+}
+
+export type SafetyWarningCode =
+  | "local_sandbox_side_effects"
+  | "narrow_verification"
+  | "verify_command_failed"
+  | "stateful_paths_flagged"
+  | "stateful_classification_disabled";
+
+export interface SafetyWarning {
+  readonly code: SafetyWarningCode;
+  readonly message: string;
+}
+
+export interface StatefulPathHit {
+  readonly path: string;
+  readonly pattern: string;
+  readonly action: "blocked" | "flagged";
+  readonly cycle: number;
+}
+
+export interface SafetySummary {
+  readonly sandboxMode: SandboxMode;
+  readonly networkIsolated: boolean;
+  readonly testCommand: string;
+  readonly verifyCommand: string;
+  readonly verificationMode: VerificationMode;
+  readonly verificationScope: "broad" | "narrow";
+  readonly verifyGate?: ExecutionResult;
+  readonly statefulPathMode: StatefulPathMode;
+  readonly writeAllowlist: readonly string[] | null;
+  readonly statefulPathHits: readonly StatefulPathHit[];
+  readonly touchedFiles: readonly string[];
+  readonly warnings: readonly SafetyWarning[];
+}
+
 export interface PullRequestOptions {
   readonly enabled: boolean;
   readonly repo?: string;
@@ -71,6 +131,8 @@ export interface ToolExecutionResult {
   readonly isError: boolean;
   readonly mutatedPath?: string;
   readonly securityRule?: string;
+  /** Present when the call touched (or tried to touch) a stateful path. */
+  readonly statefulPath?: { readonly path: string; readonly pattern: string };
 }
 
 export interface CycleToolSummary {
@@ -90,6 +152,8 @@ export interface CycleRecord {
   readonly reasoning?: string;
   readonly toolCalls: readonly CycleToolSummary[];
   readonly verificationRun?: ExecutionResult;
+  /** Result of the operator verify command, when it differs from the test command. */
+  readonly verifyGateRun?: ExecutionResult;
   readonly usage: TokenUsage;
 }
 
@@ -99,6 +163,7 @@ export type RepairOutcome =
   | "dry_run_resolved"
   | "max_iterations"
   | "token_budget_exceeded"
+  | "escalated"
   | "aborted"
   | "error";
 
@@ -131,6 +196,7 @@ export interface RepairReport {
   readonly patches: readonly FilePatch[];
   readonly totals: TokenUsage;
   readonly securityEvents: readonly SecurityEvent[];
+  readonly safety?: SafetySummary;
   readonly pullRequest?: PullRequestResult;
 }
 
@@ -179,6 +245,19 @@ export type RepairEvent =
       readonly result: ExecutionResult;
     }
   | {
+      readonly type: "verify:gate";
+      readonly cycle: number;
+      readonly command: string;
+      readonly mode: VerificationMode;
+      readonly result: ExecutionResult;
+    }
+  | {
+      readonly type: "run:escalated";
+      readonly cycle: number;
+      readonly path: string;
+      readonly pattern: string;
+    }
+  | {
       readonly type: "transaction:rollback";
       readonly files: readonly string[];
       readonly reason: string;
@@ -191,6 +270,10 @@ export type RepairEvent =
 export interface HeimdallConfig {
   readonly targetDir: string;
   readonly testCommand: string;
+  /** Final verification gate. Defaults to `testCommand` when unset. */
+  readonly verifyCommand?: string;
+  readonly verificationMode?: VerificationMode;
+  readonly writeScope?: WriteScopeOptions;
   readonly provider?: ProviderName;
   readonly model: string;
   readonly apiKey: string;

@@ -177,4 +177,64 @@ describe("diagnostic reports", () => {
     expect(html).toContain("&lt;img src=x onerror=&quot;alert(2)&quot;&gt;");
     expect(html).toContain("&#96;javascript:alert(3)&#96;");
   });
+
+  it("renders Safety & Verification Evidence across JSON, Markdown, and HTML reports", () => {
+    const report = buildFixtureReport({
+      safety: {
+        sandboxMode: "docker",
+        networkIsolated: true,
+        testCommand: "npx vitest run tests/auth.test.ts",
+        verifyCommand: "npm test",
+        verificationMode: "gate",
+        verificationScope: "broad",
+        verifyGate: {
+          success: true,
+          exitCode: 0,
+          stdout: "All 42 suites passed",
+          stderr: "",
+          durationMs: 320,
+          timedOut: false,
+          truncated: false,
+        },
+        statefulPathMode: "flag",
+        writeAllowlist: ["src/**", "tests/**"],
+        statefulPathHits: [
+          {
+            path: "migrations/001_init.sql",
+            pattern: "**/migrations/**",
+            action: "flagged",
+            cycle: 1,
+          },
+        ],
+        touchedFiles: ["src/auth.js", "migrations/001_init.sql"],
+        warnings: [
+          {
+            code: "stateful_paths_flagged",
+            message: "This repair modifies files that describe state outside the repository.",
+          },
+        ],
+      },
+    });
+
+    const md = generateMarkdownReport(report);
+    expect(md).toContain("## Safety & Verification Evidence");
+    expect(md).toContain("network isolated");
+    expect(md).toContain("`npm test` (mode: `gate`, scope: `broad`)");
+    expect(md).toContain("### Safety Warnings");
+    expect(md).toContain("stateful_paths_flagged");
+    expect(md).toContain("### Out-of-Repo State Risks");
+    expect(md).toContain("migrations/001_init.sql");
+    expect(md).toContain("## Verify Gate Output");
+    expect(md).toContain("All 42 suites passed");
+
+    const html = generateHtmlReport(report);
+    expect(html).toContain("Safety &amp; Verification Evidence");
+    expect(html).toContain("Out-of-Repo State Risks");
+    expect(html).toContain("Verify Gate Output");
+    expect(html).toContain("stateful_paths_flagged");
+
+    const json = JSON.parse(generateJsonReport(report));
+    expect(json.safety.verifyCommand).toBe("npm test");
+    expect(json.safety.statefulPathHits).toHaveLength(1);
+  });
 });

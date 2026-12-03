@@ -6,6 +6,7 @@ import type { CommandRunner } from "../sandbox/runner.js";
 import type { WorkspaceTransaction } from "../sandbox/transaction.js";
 import { assertPathAllowed } from "../security/policy.js";
 import type { SecretRedactor } from "../security/redactor.js";
+import { StatefulPathBlockedError, WriteScopeGuard } from "../security/write-scope.js";
 import type { SecurityPolicy, ToolCall, ToolExecutionResult } from "../types.js";
 
 const MAX_READ_LINES_PER_CALL = 400;
@@ -58,6 +59,8 @@ export interface ToolExecutorOptions {
   readonly testCommand: string;
   readonly commandTimeoutMs?: number;
   readonly signal?: AbortSignal;
+  /** Write allowlist and stateful-path gate. Defaults to built-in patterns in `block` mode. */
+  readonly writeScope?: WriteScopeGuard;
 }
 
 function isBinaryBuffer(buf: Buffer): boolean {
@@ -115,9 +118,15 @@ function formatZodIssues(issues: readonly z.core.$ZodIssue[]): string {
 
 export class ToolExecutor {
   private readonly options: ToolExecutorOptions;
+  private readonly writeScope: WriteScopeGuard;
 
   constructor(options: ToolExecutorOptions) {
     this.options = options;
+    this.writeScope = options.writeScope ?? new WriteScopeGuard();
+  }
+
+  public getWriteScope(): WriteScopeGuard {
+    return this.writeScope;
   }
 
   public async execute(call: ToolCall): Promise<ToolExecutionResult> {
@@ -139,6 +148,16 @@ export class ToolExecutor {
           return this.fail(call, `Unknown tool "${call.name}".`);
       }
     } catch (err) {
+      if (err instanceof StatefulPathBlockedError) {
+        return {
+          callId: call.id,
+          name: call.name,
+          output: this.options.redactor.redact(err.toPublicMessage()),
+          isError: true,
+          securityRule: err.rule,
+          statefulPath: { path: err.path, pattern: err.pattern },
+        };
+      }
       if (err instanceof SecurityViolationError) {
         return {
           callId: call.id,
@@ -162,14 +181,28 @@ export class ToolExecutor {
     }
   }
 
-  private ok(call: ToolCall, output: string, mutatedPath?: string): ToolExecutionResult {
+  private ok(
+    call: ToolCall,
+    output: string,
+    mutatedPath?: string,
+    statefulPattern?: string,
+  ): ToolExecutionResult {
     return {
       callId: call.id,
       name: call.name,
       output: this.options.redactor.redact(output),
       isError: false,
       ...(mutatedPath !== undefined ? { mutatedPath } : {}),
+      ...(mutatedPath !== undefined && statefulPattern !== undefined
+        ? { statefulPath: { path: mutatedPath, pattern: statefulPattern } }
+        : {}),
     };
+  }
+
+  private statefulNotice(classification: { kind: string; pattern?: string }): string {
+    return classification.kind === "flagged"
+      ? ` WARNING: this path matches stateful pattern "${classification.pattern}" and is flagged as an out-of-repo state risk for human review.`
+      : "";
   }
 
   private fail(call: ToolCall, message: string): ToolExecutionResult {
@@ -480,6 +513,7 @@ export class ToolExecutor {
     }
 
     const resolved = await this.options.pathGuard.resolveForWrite(parsed.data.path);
+    const classification = this.writeScope.assertWritable(resolved.relativePath);
     const buffer = await readBoundedFile(
       resolved.absolutePath,
       this.options.policy.maxFileReadBytes,
@@ -515,7 +549,12 @@ export class ToolExecutor {
       content.slice(firstIndex + search.length);
 
     await this.options.transaction.writeFile(resolved, updated);
-    return this.ok(call, `Edited "${resolved.relativePath}" successfully.`, resolved.relativePath);
+    return this.ok(
+      call,
+      `Edited "${resolved.relativePath}" successfully.${this.statefulNotice(classification)}`,
+      resolved.relativePath,
+      classification.kind === "flagged" ? classification.pattern : undefined,
+    );
   }
 
   private async executeWriteFile(call: ToolCall): Promise<ToolExecutionResult> {
@@ -525,12 +564,14 @@ export class ToolExecutor {
     }
 
     const resolved = await this.options.pathGuard.resolveForWrite(parsed.data.path);
+    const classification = this.writeScope.assertWritable(resolved.relativePath);
     await this.options.transaction.writeFile(resolved, parsed.data.content);
 
     return this.ok(
       call,
-      `Wrote "${resolved.relativePath}" (${Buffer.byteLength(parsed.data.content, "utf8")} bytes).`,
+      `Wrote "${resolved.relativePath}" (${Buffer.byteLength(parsed.data.content, "utf8")} bytes).${this.statefulNotice(classification)}`,
       resolved.relativePath,
+      classification.kind === "flagged" ? classification.pattern : undefined,
     );
   }
 

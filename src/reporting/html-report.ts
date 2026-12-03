@@ -1,4 +1,10 @@
-import type { ExecutionResult, FilePatch, RepairOutcome, RepairReport } from "../types.js";
+import type {
+  ExecutionResult,
+  FilePatch,
+  RepairOutcome,
+  RepairReport,
+  SafetySummary,
+} from "../types.js";
 import { sanitizeReportForOutput } from "./json-report.js";
 
 const CSP_META =
@@ -286,10 +292,107 @@ function outcomeBadgeClass(outcome: RepairOutcome): string {
   if (outcome === "resolved" || outcome === "already_passing" || outcome === "dry_run_resolved") {
     return "badge badge-ok";
   }
-  if (outcome === "max_iterations" || outcome === "aborted") {
+  if (outcome === "max_iterations" || outcome === "aborted" || outcome === "escalated") {
     return "badge badge-warn";
   }
   return "badge badge-err";
+}
+
+function renderSafetyHtmlSection(report: RepairReport, safety: SafetySummary): string {
+  const sandboxText = safety.networkIsolated
+    ? "docker (network isolated)"
+    : "local (not network isolated)";
+  const gateText = safety.verifyGate
+    ? safety.verifyGate.success
+      ? `Passed (${safety.verifyGate.durationMs} ms)`
+      : `Failed (exit ${safety.verifyGate.exitCode}, ${safety.verifyGate.durationMs} ms)`
+    : "Not executed";
+  const allowlistText =
+    safety.writeAllowlist && safety.writeAllowlist.length > 0
+      ? safety.writeAllowlist.join(", ")
+      : "Unrestricted (canonical root + deny list)";
+  const touchedText = safety.touchedFiles.length > 0 ? safety.touchedFiles.join(", ") : "None";
+  const rollbackText = report.rolledBack
+    ? `Rolled back (${report.rolledBackFiles.length} file(s))`
+    : report.patches.length > 0
+      ? `Not rolled back (${report.patches.length} file(s) kept)`
+      : "No workspace mutations";
+
+  const warningsHtml =
+    safety.warnings.length > 0
+      ? safety.warnings
+          .map(
+            (w) =>
+              `<div class="reason-banner"><strong><code>${escapeHtml(w.code)}</code>:</strong> ${escapeHtml(w.message)}</div>`,
+          )
+          .join("")
+      : "";
+
+  const statefulHitsHtml =
+    safety.statefulPathHits.length > 0
+      ? `
+        <h3 style="margin-top: 1rem;">Out-of-Repo State Risks</h3>
+        <div tabindex="0" role="region" aria-label="Out-of-Repo State Risks" class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Cycle</th>
+                <th>Path</th>
+                <th>Pattern</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${safety.statefulPathHits
+                .map(
+                  (hit) => `
+                <tr>
+                  <td data-label="Cycle">${hit.cycle}</td>
+                  <td data-label="Path"><code>${escapeHtml(hit.path)}</code></td>
+                  <td data-label="Pattern"><code>${escapeHtml(hit.pattern)}</code></td>
+                  <td data-label="Action"><code>${escapeHtml(hit.action)}</code></td>
+                </tr>`,
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `
+      : "";
+
+  return `
+    <section>
+      <h2>Safety &amp; Verification Evidence</h2>
+      <div class="meta-grid">
+        <div class="meta-card">
+          <div class="meta-label">Sandbox &amp; Isolation</div>
+          <div class="meta-value">${escapeHtml(sandboxText)}</div>
+        </div>
+        <div class="meta-card">
+          <div class="meta-label">Verify Command (${escapeHtml(safety.verificationMode)}, ${escapeHtml(safety.verificationScope)})</div>
+          <div class="meta-value"><code>${escapeHtml(safety.verifyCommand)}</code></div>
+        </div>
+        <div class="meta-card">
+          <div class="meta-label">Verify Gate Result</div>
+          <div class="meta-value">${escapeHtml(gateText)}</div>
+        </div>
+        <div class="meta-card">
+          <div class="meta-label">Stateful Path Policy</div>
+          <div class="meta-value"><code>${escapeHtml(safety.statefulPathMode)}</code></div>
+        </div>
+        <div class="meta-card">
+          <div class="meta-label">Write Allowlist</div>
+          <div class="meta-value"><code>${escapeHtml(allowlistText)}</code></div>
+        </div>
+        <div class="meta-card">
+          <div class="meta-label">Touched Files &amp; Rollback</div>
+          <div class="meta-value"><code>${escapeHtml(touchedText)}</code> (${escapeHtml(rollbackText)})</div>
+        </div>
+      </div>
+      ${warningsHtml}
+      ${statefulHitsHtml}
+    </section>
+  `;
 }
 
 function renderExecutionDetails(
@@ -354,11 +457,14 @@ export function generateHtmlReport(inputReport: RepairReport): string {
     .map((cycle) => {
       const toolsText =
         cycle.toolCalls.length > 0 ? cycle.toolCalls.map((t) => t.name).join(", ") : "None";
-      const verifyText = cycle.verificationRun
+      const baseVerifyText = cycle.verificationRun
         ? cycle.verificationRun.success
           ? "Passed"
           : `Failed (${cycle.verificationRun.exitCode})`
         : "Skipped";
+      const verifyText = cycle.verifyGateRun
+        ? `${baseVerifyText} (gate: ${cycle.verifyGateRun.success ? "Passed" : `Failed ${cycle.verifyGateRun.exitCode}`})`
+        : baseVerifyText;
       return `
         <tr>
           <td data-label="Cycle">${cycle.cycle}</td>
@@ -491,8 +597,10 @@ export function generateHtmlReport(inputReport: RepairReport): string {
       </div>
     </header>
 
+    ${report.safety ? renderSafetyHtmlSection(report, report.safety) : ""}
     ${renderExecutionDetails("Initial Test Failure", report.initialFailure, false)}
     ${report.finalVerification ? renderExecutionDetails("Final Verification", report.finalVerification, false) : ""}
+    ${report.safety?.verifyGate && report.safety.verifyCommand !== report.safety.testCommand ? renderExecutionDetails("Verify Gate Output", report.safety.verifyGate, false) : ""}
 
     <section>
       <h2 id="cycles-heading">Repair Cycles</h2>

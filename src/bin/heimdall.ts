@@ -20,6 +20,7 @@ import { generateHtmlReport } from "../reporting/html-report.js";
 import { generateJsonReport } from "../reporting/json-report.js";
 import { generateMarkdownReport } from "../reporting/markdown-report.js";
 import { SecretRedactor } from "../security/redactor.js";
+import { isNarrowVerificationCommand } from "../security/verification.js";
 import type { ProviderName, RepairOutcome, RepairReport } from "../types.js";
 import { openRepairPullRequest } from "../vcs/github-pr.js";
 
@@ -33,6 +34,8 @@ function outcomeToExitCode(outcome: RepairOutcome): number {
       return 0;
     case "aborted":
       return 130;
+    case "escalated":
+      return 3;
     case "max_iterations":
     case "token_budget_exceeded":
     case "error":
@@ -94,6 +97,12 @@ async function runMcpCommand(parsedArgs: ParsedCliArgs): Promise<number> {
     dockerImage: parsedArgs.mcp.dockerImage,
     commandTimeoutMs: parsedArgs.mcp.commandTimeoutMs,
     passEnv: parsedArgs.mcp.passEnv,
+    writeScope: {
+      writeAllowlist: parsedArgs.mcp.writeAllowlist,
+      statefulPathMode: parsedArgs.mcp.statefulPathMode,
+      statefulPathPatterns: parsedArgs.mcp.statefulPathPatterns,
+      statefulPathIgnore: parsedArgs.mcp.statefulPathIgnore,
+    },
   });
 
   await server.start();
@@ -145,6 +154,10 @@ async function runObserveCommand(parsedArgs: ParsedCliArgs): Promise<number> {
         {
           targetDir: target.targetDir,
           testCommand: target.testCommand,
+          verifyCommand: target.verifyCommand,
+          verificationMode: target.verificationMode,
+          statefulPathMode: target.statefulPathMode,
+          writeAllowlist: target.writeAllowlist,
           provider: target.provider,
           model: target.model,
           sandbox: target.sandbox,
@@ -303,6 +316,27 @@ async function runRepairCommand(parsedArgs: ParsedCliArgs): Promise<number> {
   if (config.provider !== "ollama" && isLegacyGeminiModel(config.model)) {
     renderer.writeWarning(
       `Model "${config.model}" is a legacy Gemini generation. Consider switching to "gemini-3.8-flash", "gemini-3.5-flash-lite", or "gemini-4-argon".`,
+    );
+  }
+
+  if (config.sandbox === "local") {
+    renderer.writeWarning(
+      "Running in local sandbox mode: side effects of the test command itself (local databases, caches, or files written outside agent edits) are not rolled back. Use --sandbox docker for network-isolated verification.",
+    );
+  }
+
+  const effectiveVerifyCmd = config.verifyCommand?.trim() || config.testCommand;
+  if (isNarrowVerificationCommand(effectiveVerifyCmd)) {
+    renderer.writeWarning(
+      config.verifyCommand?.trim()
+        ? "The configured --verify-cmd appears to target a single test or filtered subset. Neighbouring regressions may not be caught."
+        : "The test command appears to target a single test or filtered subset. Pass --verify-cmd with the full test suite to catch neighbouring regressions.",
+    );
+  }
+
+  if (config.writeScope?.statefulPathMode === "off") {
+    renderer.writeWarning(
+      "Stateful path classification is disabled (--stateful-mode off). Changes to migrations, infra, CI, or queue configs will not be blocked or flagged.",
     );
   }
 

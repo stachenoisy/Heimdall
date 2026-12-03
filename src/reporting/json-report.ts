@@ -4,6 +4,7 @@ import type {
   ExecutionResult,
   FilePatch,
   RepairReport,
+  SafetySummary,
   SecurityEvent,
 } from "../types.js";
 
@@ -26,6 +27,7 @@ function sanitizeCycleRecord(cycle: CycleRecord): CycleRecord {
     verificationRun: cycle.verificationRun
       ? sanitizeExecutionResult(cycle.verificationRun)
       : undefined,
+    verifyGateRun: cycle.verifyGateRun ? sanitizeExecutionResult(cycle.verifyGateRun) : undefined,
   };
 }
 
@@ -40,6 +42,24 @@ function sanitizeSecurityEvent(event: SecurityEvent): SecurityEvent {
   return {
     ...event,
     detail: redactSecrets(event.detail),
+  };
+}
+
+function sanitizeSafetySummary(safety: SafetySummary): SafetySummary {
+  return {
+    ...safety,
+    testCommand: redactSecrets(safety.testCommand),
+    verifyCommand: redactSecrets(safety.verifyCommand),
+    verifyGate: safety.verifyGate ? sanitizeExecutionResult(safety.verifyGate) : undefined,
+    statefulPathHits: safety.statefulPathHits.map((hit) => ({
+      ...hit,
+      path: redactSecrets(hit.path),
+    })),
+    touchedFiles: safety.touchedFiles.map((file) => redactSecrets(file)),
+    warnings: safety.warnings.map((warning) => ({
+      ...warning,
+      message: redactSecrets(warning.message),
+    })),
   };
 }
 
@@ -61,6 +81,7 @@ export function sanitizeReportForOutput(report: RepairReport): RepairReport {
     cycles: report.cycles.map(sanitizeCycleRecord),
     patches: report.patches.map(sanitizeFilePatch),
     securityEvents: report.securityEvents.map(sanitizeSecurityEvent),
+    safety: report.safety ? sanitizeSafetySummary(report.safety) : undefined,
   };
 }
 

@@ -29,7 +29,13 @@ When the first argument is omitted, a path, or a flag (e.g., `heimdall ./repo --
 | CLI Flag | Environment Variable | Default | Constraints / Notes |
 | :--- | :--- | :--- | :--- |
 | `-t, --target <dir>` | `TARGET_DIR` | `.` | Also accepted as a single positional argument (mutually exclusive with `--target`). |
-| `-c, --cmd <command>` | `TEST_CMD` | `npm test` | Operator-only verification command. |
+| `-c, --cmd <command>` | `TEST_CMD` | `npm test` | Operator-only test command executed inside the sandbox. |
+| `--verify-cmd <command>` | `HEIMDALL_VERIFY_CMD` | `--cmd` | Final verification gate command (e.g., full test suite) run after `--cmd` passes. |
+| `--verification-mode <m>` | `HEIMDALL_VERIFICATION_MODE` | `gate` | `gate` (verify command must pass to resolve) or `warn` (emit warning only). |
+| `--write-allow <glob>` | `HEIMDALL_WRITE_ALLOWLIST` | - | Repeatable glob (or comma-separated env var) restricting agent writes to matching paths. |
+| `--stateful-mode <mode>` | `HEIMDALL_STATEFUL_PATH_MODE` | `block` | Out-of-repo stateful path policy: `block` (refuse & escalate, exit `3`), `flag`, or `off`. |
+| `--stateful-path <glob>` | `HEIMDALL_STATEFUL_PATHS` | - | Extra stateful glob appended to built-in migration/infra/CI/queue defaults. |
+| `--stateful-ignore <glob>` | `HEIMDALL_STATEFUL_IGNORE` | - | Glob exempted from stateful path classification (e.g., `src/infra/**`). |
 | `--provider <name>` | `HEIMDALL_PROVIDER` | `gemini` | `gemini`, `vertex`, or `ollama`. |
 | `-m, --model <name>` | `HEIMDALL_MODEL` | `gemini-3.8-flash` (`qwen2.5-coder:14b` for Ollama) | `GEMINI_MODEL` and `MODEL_NAME` also accepted. |
 | `--api-key <key>` | `GEMINI_API_KEY` | `""` | `GOOGLE_API_KEY` also accepted; required when `provider=gemini`. |
@@ -60,7 +66,7 @@ When the first argument is omitted, a path, or a flag (e.g., `heimdall ./repo --
 
 ### `mcp`, `observe`, and `bench` Flags
 
-- **`mcp`:** `-t/--target <dir>`, `-c/--cmd <command>`, `-s/--sandbox <mode>`, `--docker-image <image>`, `--timeout <ms>`, `--pass-env <var>`.
+- **`mcp`:** `-t/--target <dir>`, `-c/--cmd <command>`, `-s/--sandbox <mode>`, `--docker-image <image>`, `--timeout <ms>`, `--pass-env <var>`, `--write-allow <glob>`, `--stateful-mode <mode>`, `--stateful-path <glob>`, `--stateful-ignore <glob>`.
 - **`observe`:** `--observer-config <path>` (required), `--host <addr>`, `--port <port>`, `--docker-events`.
 - **`bench`:** `--models <list>`, `--cases <list>`, `--provider <name>`, `--mock`, `--out-md <path>`, `--out-json <path>`, `-i/--max-iterations <n>`, `--max-tokens <n>`.
 
@@ -91,6 +97,11 @@ CLI flags  >  Environment variables  >  .heimdallrc.json  >  Built-in defaults
   "commandTimeoutMs": 60000,
   "sandbox": "docker",
   "dockerImage": "node:22-alpine",
+  "verifyCommand": "npm test",
+  "verificationMode": "gate",
+  "writeAllowlist": ["src/**", "tests/**"],
+  "statefulPathMode": "block",
+  "statefulPathIgnore": ["src/infra/**"],
   "dryRun": true,
   "outputFormat": "pretty",
   "policy": {
@@ -130,6 +141,7 @@ CLI flags  >  Environment variables  >  .heimdallrc.json  >  Built-in defaults
 | `0` | Tests already passed (`already_passing`), repair succeeded (`resolved`), dry-run succeeded (`dry_run_resolved`), or `mcp`/`observe`/`bench` exited cleanly. |
 | `1` | Unresolved after `maxIterations`, `token_budget_exceeded`, benchmark failure, or runtime error. |
 | `2` | Invalid CLI arguments or configuration (`ConfigError`). |
+| `3` | Escalated: repair required a stateful (out-of-repo) path in `block` mode; write refused and workspace rolled back. |
 | `130` | Interrupted by `SIGINT` or `SIGTERM` (active workspace mutations rolled back). |
 
 ---

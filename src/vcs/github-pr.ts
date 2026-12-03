@@ -287,6 +287,9 @@ function truncatePullRequestBody(markdown: string): string {
 export async function openRepairPullRequest(
   options: OpenRepairPullRequestOptions,
 ): Promise<PullRequestResult> {
+  if (options.report.outcome === "escalated") {
+    throw new ConfigError("Cannot open a pull request for an escalated repair.");
+  }
   if (options.report.rolledBack) {
     throw new ConfigError("Cannot open a pull request after transactional rollback.");
   }

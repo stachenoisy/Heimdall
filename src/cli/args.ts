@@ -1,7 +1,13 @@
 import { parseArgs } from "node:util";
 import type { CliConfigFlags } from "../config/loader.js";
 import { ConfigError } from "../errors.js";
-import type { OutputFormat, ProviderName, SandboxMode } from "../types.js";
+import type {
+  OutputFormat,
+  ProviderName,
+  SandboxMode,
+  StatefulPathMode,
+  VerificationMode,
+} from "../types.js";
 
 export type CliCommand = "repair" | "mcp" | "observe" | "bench";
 
@@ -12,6 +18,10 @@ export interface McpCliOptions {
   readonly dockerImage?: string;
   readonly commandTimeoutMs?: number;
   readonly passEnv?: readonly string[];
+  readonly writeAllowlist?: readonly string[];
+  readonly statefulPathMode?: StatefulPathMode;
+  readonly statefulPathPatterns?: readonly string[];
+  readonly statefulPathIgnore?: readonly string[];
 }
 
 export interface ObserveCliOptions {
@@ -59,6 +69,12 @@ Subcommands:
 Repair Options:
   -t, --target <dir>            Target repository directory (default: ".")
   -c, --cmd <command>           Test command to run (default: "npm test")
+      --verify-cmd <command>    Final verification gate, e.g. the full suite (default: --cmd)
+      --verification-mode <m>   "gate" (verify must pass) or "warn" (report only) (default: "gate")
+      --write-allow <glob>      Restrict agent writes to matching paths (repeatable)
+      --stateful-mode <mode>    Migrations/infra/CI/queue paths: "block", "flag", or "off" (default: "block")
+      --stateful-path <glob>    Extra stateful glob added to the built-in list (repeatable)
+      --stateful-ignore <glob>  Exempt a glob from stateful classification (repeatable)
       --provider <name>         LLM provider: "gemini", "vertex", or "ollama" (default: "gemini")
   -m, --model <name>            Model ID (default: "gemini-3.8-flash" or "qwen2.5-coder:14b")
       --api-key <key>           Gemini API key (prefer GEMINI_API_KEY env var)
@@ -91,6 +107,10 @@ MCP Options:
       --docker-image <image>    Docker image for docker sandbox (default: "node:22-alpine")
       --timeout <ms>            Command timeout in ms, 1000..300000 (default: 60000)
       --pass-env <var>          Allowlist an extra non-secret env var (repeatable)
+      --write-allow <glob>      Restrict writes to matching paths (repeatable)
+      --stateful-mode <mode>    Stateful paths: "block", "flag", or "off" (default: "block")
+      --stateful-path <glob>    Extra stateful glob (repeatable)
+      --stateful-ignore <glob>  Exempt a glob from stateful classification (repeatable)
 
 Observe Options:
       --observer-config <path>  Path to observer.json configuration file (required)
@@ -116,6 +136,7 @@ Exit codes:
   0    Tests already passing, resolved, dry-run resolved, or clean shutdown
   1    Unresolved after max iterations, budget exceeded, or runtime error
   2    Invalid CLI arguments or configuration
+  3    Escalated: repair required a stateful (out-of-repo) change and was refused
   130  Interrupted by SIGINT/SIGTERM
 `;
 
@@ -160,6 +181,28 @@ function parseSandboxFlag(raw: string | undefined): SandboxMode | undefined {
     return raw;
   }
   throw new ConfigError(`Flag --sandbox must be "local" or "docker", received "${raw}".`);
+}
+
+function parseVerificationModeFlag(raw: string | undefined): VerificationMode | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (raw === "gate" || raw === "warn") {
+    return raw;
+  }
+  throw new ConfigError(`Flag --verification-mode must be "gate" or "warn", received "${raw}".`);
+}
+
+function parseStatefulModeFlag(raw: string | undefined): StatefulPathMode | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (raw === "block" || raw === "flag" || raw === "off") {
+    return raw;
+  }
+  throw new ConfigError(
+    `Flag --stateful-mode must be "block", "flag", or "off", received "${raw}".`,
+  );
 }
 
 function parseFormatFlag(raw: string | undefined): OutputFormat | undefined {
@@ -264,6 +307,10 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       "docker-image": { type: "string" },
       timeout: { type: "string" },
       "pass-env": { type: "string", multiple: true },
+      "write-allow": { type: "string", multiple: true },
+      "stateful-mode": { type: "string" },
+      "stateful-path": { type: "string", multiple: true },
+      "stateful-ignore": { type: "string", multiple: true },
       help: { type: "boolean", short: "h" },
       version: { type: "boolean", short: "V" },
     });
@@ -280,6 +327,10 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       dockerImage: values["docker-image"] as string | undefined,
       commandTimeoutMs: parseStrictIntFlag(values.timeout as string | undefined, "--timeout"),
       passEnv: parseStringArray(values["pass-env"]),
+      writeAllowlist: parseStringArray(values["write-allow"]),
+      statefulPathMode: parseStatefulModeFlag(values["stateful-mode"] as string | undefined),
+      statefulPathPatterns: parseStringArray(values["stateful-path"]),
+      statefulPathIgnore: parseStringArray(values["stateful-ignore"]),
     };
 
     return {
@@ -382,6 +433,12 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const { values, positionals } = runParseArgs(restArgv, {
     target: { type: "string", short: "t" },
     cmd: { type: "string", short: "c" },
+    "verify-cmd": { type: "string" },
+    "verification-mode": { type: "string" },
+    "write-allow": { type: "string", multiple: true },
+    "stateful-mode": { type: "string" },
+    "stateful-path": { type: "string", multiple: true },
+    "stateful-ignore": { type: "string", multiple: true },
     provider: { type: "string" },
     model: { type: "string", short: "m" },
     "api-key": { type: "string" },
@@ -418,6 +475,12 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const flags: CliConfigFlags = {
     targetDir: (values.target as string | undefined) ?? positionalTarget,
     testCommand: values.cmd as string | undefined,
+    verifyCommand: values["verify-cmd"] as string | undefined,
+    verificationMode: parseVerificationModeFlag(values["verification-mode"] as string | undefined),
+    writeAllowlist: parseStringArray(values["write-allow"]),
+    statefulPathMode: parseStatefulModeFlag(values["stateful-mode"] as string | undefined),
+    statefulPathPatterns: parseStringArray(values["stateful-path"]),
+    statefulPathIgnore: parseStringArray(values["stateful-ignore"]),
     provider: parseProviderFlag(values.provider as string | undefined),
     model: values.model as string | undefined,
     apiKey: values["api-key"] as string | undefined,

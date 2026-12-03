@@ -132,6 +132,22 @@ export {
   DEFAULT_SECURITY_POLICY,
 } from "./security/policy.js";
 export { redactSecrets, SecretRedactor } from "./security/redactor.js";
+export {
+  buildSafetySummary,
+  isNarrowVerificationCommand,
+  type SafetySummaryInput,
+} from "./security/verification.js";
+export {
+  compileGlob,
+  DEFAULT_STATEFUL_PATH_PATTERNS,
+  MAX_SCOPE_PATTERN_LENGTH,
+  MAX_SCOPE_PATTERNS,
+  type ResolvedWriteScope,
+  resolveWriteScope,
+  StatefulPathBlockedError,
+  type WriteClassification,
+  WriteScopeGuard,
+} from "./security/write-scope.js";
 export { AGENT_TOOLS } from "./tools/definitions.js";
 export { ToolExecutor, type ToolExecutorOptions } from "./tools/executor.js";
 export type {
@@ -147,12 +163,19 @@ export type {
   RepairEvent,
   RepairOutcome,
   RepairReport,
+  SafetySummary,
+  SafetyWarning,
+  SafetyWarningCode,
   SandboxMode,
   SecurityEvent,
   SecurityPolicy,
+  StatefulPathHit,
+  StatefulPathMode,
   TokenUsage,
   ToolCall,
   ToolExecutionResult,
+  VerificationMode,
+  WriteScopeOptions,
 } from "./types.js";
 export {
   buildSanitizedGitEnv,

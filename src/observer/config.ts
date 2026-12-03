@@ -2,7 +2,7 @@ import { lstat, open } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { ConfigError } from "../errors.js";
-import type { ProviderName, SandboxMode } from "../types.js";
+import type { ProviderName, SandboxMode, StatefulPathMode, VerificationMode } from "../types.js";
 
 const MAX_OBSERVER_CONFIG_BYTES = 65_536;
 const DOCKER_IMAGE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,127}$/;
@@ -11,6 +11,10 @@ const UNSAFE_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 export interface ObserverTargetConfig {
   readonly targetDir: string;
   readonly testCommand: string;
+  readonly verifyCommand?: string;
+  readonly verificationMode?: VerificationMode;
+  readonly statefulPathMode?: StatefulPathMode;
+  readonly writeAllowlist?: readonly string[];
   readonly provider?: ProviderName;
   readonly model?: string;
   readonly sandbox?: SandboxMode;
@@ -40,6 +44,13 @@ const ObserverTargetSchema = z
   .object({
     targetDir: noNullBytes("targetDir").trim().min(1),
     testCommand: noNullBytes("testCommand").trim().min(1),
+    verifyCommand: noNullBytes("verifyCommand").trim().min(1).optional(),
+    verificationMode: z.enum(["gate", "warn"]).optional(),
+    statefulPathMode: z.enum(["block", "flag", "off"]).optional(),
+    writeAllowlist: z
+      .array(noNullBytes("writeAllowlist").trim().min(1).max(256))
+      .max(256)
+      .optional(),
     provider: z.enum(["gemini", "vertex", "ollama"]).optional(),
     model: z.string().trim().min(1).optional(),
     sandbox: z.enum(["local", "docker"]).optional(),

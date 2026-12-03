@@ -97,6 +97,23 @@ export class CliRenderer {
         this.writeOut(`  Verify: ${status} ${p.dim(`(${event.result.durationMs} ms)`)}`);
         break;
       }
+      case "verify:gate": {
+        const status = event.result.success
+          ? p.green("PASS")
+          : event.mode === "warn"
+            ? p.yellow(`WARN (exit ${event.result.exitCode})`)
+            : p.red(`FAIL (exit ${event.result.exitCode})`);
+        this.writeOut(
+          `  Verify gate [${event.mode}]: ${status} ${p.dim(`(${event.result.durationMs} ms)`)}`,
+        );
+        break;
+      }
+      case "run:escalated": {
+        this.writeErr(
+          `  ${p.yellow("ESCALATED")} "${this.safe(event.path)}" matched stateful pattern "${this.safe(event.pattern)}" (out-of-repo state risk)`,
+        );
+        break;
+      }
       case "transaction:rollback": {
         this.writeErr(
           p.yellow(`Rollback: reverted ${event.files.length} file(s) (${this.safe(event.reason)})`),
@@ -135,11 +152,29 @@ export class CliRenderer {
       report.outcome === "dry_run_resolved";
     const outcomeText = ok
       ? p.green(report.outcome.toUpperCase())
-      : p.red(report.outcome.toUpperCase());
+      : report.outcome === "escalated"
+        ? p.yellow(report.outcome.toUpperCase())
+        : p.red(report.outcome.toUpperCase());
 
     this.writeOut(`\n${p.bold("Outcome:")} ${outcomeText} ${p.dim(`(${report.durationMs} ms)`)}`);
     if (report.failureReason) {
       this.writeOut(`${p.yellow("Reason:")} ${this.safe(report.failureReason)}`);
+    }
+
+    if (report.safety && report.safety.statefulPathHits.length > 0) {
+      this.writeOut(p.bold(`\nStateful path hits (${report.safety.statefulPathHits.length}):`));
+      for (const hit of report.safety.statefulPathHits) {
+        this.writeOut(
+          `  ${p.yellow(hit.action.toUpperCase())} ${this.safe(hit.path)} ${p.dim(`(pattern: ${hit.pattern}, cycle ${hit.cycle})`)}`,
+        );
+      }
+    }
+
+    if (report.safety && report.safety.warnings.length > 0) {
+      this.writeOut(p.bold(`\nSafety warnings (${report.safety.warnings.length}):`));
+      for (const warning of report.safety.warnings) {
+        this.writeOut(`  ${p.yellow("!")} [${warning.code}] ${this.safe(warning.message)}`);
+      }
     }
 
     if (report.patches.length > 0) {

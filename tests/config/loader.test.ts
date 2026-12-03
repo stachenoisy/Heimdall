@@ -324,4 +324,42 @@ describe("loadConfig", () => {
       ),
     ).rejects.toThrow(ConfigError);
   });
+
+  it("loads verifyCommand, verificationMode, and writeScope with safe defaults and validates globs", async () => {
+    const dir = await makeTempDir();
+    const baseEnv = { GEMINI_API_KEY: "valid-key" };
+
+    const defaults = await loadConfig({ targetDir: dir }, { cwd: dir, env: baseEnv });
+    expect(defaults.verificationMode).toBe("gate");
+    expect(defaults.writeScope?.statefulPathMode).toBe("block");
+    expect(defaults.writeScope?.writeAllowlist).toBeUndefined();
+
+    const fromEnv = await loadConfig(
+      { targetDir: dir },
+      {
+        cwd: dir,
+        env: {
+          ...baseEnv,
+          HEIMDALL_VERIFY_CMD: "npm test",
+          HEIMDALL_VERIFICATION_MODE: "warn",
+          HEIMDALL_WRITE_ALLOWLIST: "src/**, tests/**",
+          HEIMDALL_STATEFUL_PATH_MODE: "flag",
+          HEIMDALL_STATEFUL_PATHS: "**/billing/**",
+          HEIMDALL_STATEFUL_IGNORE: "src/infra/**",
+        },
+      },
+    );
+    expect(fromEnv.verifyCommand).toBe("npm test");
+    expect(fromEnv.verificationMode).toBe("warn");
+    expect(fromEnv.writeScope).toEqual({
+      writeAllowlist: ["src/**", "tests/**"],
+      statefulPathMode: "flag",
+      statefulPathPatterns: ["**/billing/**"],
+      statefulPathIgnore: ["src/infra/**"],
+    });
+
+    await expect(
+      loadConfig({ targetDir: dir, writeAllowlist: ["../outside/**"] }, { cwd: dir, env: baseEnv }),
+    ).rejects.toThrow(ConfigError);
+  });
 });

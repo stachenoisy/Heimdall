@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +18,7 @@ async function makeTempWorkspace(files: Record<string, string>): Promise<string>
   tempDirs.push(dir);
   for (const [relPath, content] of Object.entries(files)) {
     const full = path.join(dir, relPath);
+    await mkdir(path.dirname(full), { recursive: true });
     await writeFile(full, content, "utf8");
   }
   return dir;
@@ -564,5 +565,405 @@ describe("RepairEngine", () => {
     expect(secReport.securityEvents).toHaveLength(1);
     expect(secReport.securityEvents[0]?.rule).toBe("denied_file_pattern");
     expect(secEvents.some((e) => e.type === "tool:blocked")).toBe(true);
+  });
+
+  it("escalates and rolls back prior edits when a repair tries to modify a stateful path in default block mode", async () => {
+    const initialSrc = "export const version = 1;\n";
+    const initialMigration = "CREATE TABLE users (id INT);\n";
+    const dir = await makeTempWorkspace({
+      "src/app.js": initialSrc,
+      "migrations/001_init.sql": initialMigration,
+    });
+
+    const failingRunner: CommandRunner = {
+      mode: "docker",
+      async run(): Promise<ExecutionResult> {
+        return {
+          success: false,
+          exitCode: 1,
+          stdout: "",
+          stderr: "column email does not exist",
+          durationMs: 5,
+          timedOut: false,
+          truncated: false,
+        };
+      },
+    };
+
+    const provider: LlmProvider = {
+      name: "migration-editor",
+      async generateTurn(): Promise<LlmTurnOutput> {
+        return {
+          reasoning: "Updating app and database migration",
+          toolCalls: [
+            {
+              id: "c1",
+              name: "edit_file",
+              args: {
+                path: "src/app.js",
+                search: "version = 1",
+                replace: "version = 2",
+              },
+            },
+            {
+              id: "c2",
+              name: "edit_file",
+              args: {
+                path: "migrations/001_init.sql",
+                search: "CREATE TABLE users (id INT);",
+                replace: "CREATE TABLE users (id INT, email TEXT);",
+              },
+            },
+          ],
+          rawAssistantMessage: { role: "model", parts: [] },
+          usage: {
+            promptTokens: 80,
+            candidateTokens: 20,
+            thoughtTokens: 0,
+            totalTokens: 100,
+            estimatedCostUsd: 0.0001,
+          },
+        };
+      },
+    };
+
+    const events: RepairEvent[] = [];
+    const engine = new RepairEngine(makeConfig(dir, { sandbox: "docker" }), {
+      provider,
+      runner: failingRunner,
+      onEvent: (e) => events.push(e),
+    });
+    const report = await engine.run();
+
+    expect(report.outcome).toBe("escalated");
+    expect(report.rolledBack).toBe(true);
+    expect(report.rolledBackFiles).toEqual(["src/app.js"]);
+    expect(await readFile(path.join(dir, "src/app.js"), "utf8")).toBe(initialSrc);
+    expect(await readFile(path.join(dir, "migrations/001_init.sql"), "utf8")).toBe(
+      initialMigration,
+    );
+    expect(report.safety?.statefulPathHits).toEqual([
+      {
+        path: "migrations/001_init.sql",
+        pattern: "**/migrations/**",
+        action: "blocked",
+        cycle: 1,
+      },
+    ]);
+    expect(events.some((e) => e.type === "run:escalated")).toBe(true);
+  });
+
+  it("allows and flags stateful path edits when statefulPathMode is flag", async () => {
+    const dir = await makeTempWorkspace({
+      "migrations/001_init.sql": "CREATE TABLE users (id INT);\n",
+    });
+
+    let calls = 0;
+    const runner: CommandRunner = {
+      mode: "docker",
+      async run(): Promise<ExecutionResult> {
+        calls += 1;
+        return {
+          success: calls > 1,
+          exitCode: calls > 1 ? 0 : 1,
+          stdout: calls > 1 ? "ok" : "",
+          stderr: calls > 1 ? "" : "schema mismatch",
+          durationMs: 5,
+          timedOut: false,
+          truncated: false,
+        };
+      },
+    };
+
+    const provider: LlmProvider = {
+      name: "flag-editor",
+      async generateTurn(): Promise<LlmTurnOutput> {
+        return {
+          toolCalls: [
+            {
+              id: "c1",
+              name: "edit_file",
+              args: {
+                path: "migrations/001_init.sql",
+                search: "id INT",
+                replace: "id INT, email TEXT",
+              },
+            },
+          ],
+          rawAssistantMessage: { role: "model", parts: [] },
+          usage: {
+            promptTokens: 50,
+            candidateTokens: 10,
+            thoughtTokens: 0,
+            totalTokens: 60,
+            estimatedCostUsd: 0.0001,
+          },
+        };
+      },
+    };
+
+    const engine = new RepairEngine(
+      makeConfig(dir, {
+        sandbox: "docker",
+        writeScope: { statefulPathMode: "flag" },
+      }),
+      { provider, runner },
+    );
+    const report = await engine.run();
+
+    expect(report.outcome).toBe("resolved");
+    expect(report.rolledBack).toBe(false);
+    expect(report.safety?.statefulPathHits).toEqual([
+      {
+        path: "migrations/001_init.sql",
+        pattern: "**/migrations/**",
+        action: "flagged",
+        cycle: 1,
+      },
+    ]);
+    expect(report.safety?.warnings.map((w) => w.code)).toContain("stateful_paths_flagged");
+  });
+
+  it("enforces verifyCommand in gate mode and accepts with warning in warn mode", async () => {
+    const dir = await makeTempWorkspace({
+      "src/math.js": "export const add = (a, b) => a - b;\n",
+    });
+
+    // Gate mode: target test passes on cycle 1, broader verify command fails (neighbour regression),
+    // then cycle 2 fixes the regression and both pass.
+    let turn = 0;
+    const gateCommands: string[] = [];
+    const gateRunner: CommandRunner = {
+      mode: "docker",
+      async run(command): Promise<ExecutionResult> {
+        gateCommands.push(command);
+        if (gateCommands.length === 1) {
+          return {
+            success: false,
+            exitCode: 1,
+            stdout: "",
+            stderr: "unit test failed",
+            durationMs: 5,
+            timedOut: false,
+            truncated: false,
+          };
+        }
+        if (command === "npm test") {
+          // Broader suite fails on turn 1, passes on turn 2.
+          const pass = turn >= 2;
+          return {
+            success: pass,
+            exitCode: pass ? 0 : 1,
+            stdout: pass ? "all suites pass" : "",
+            stderr: pass ? "" : "neighbour test failed",
+            durationMs: 10,
+            timedOut: false,
+            truncated: false,
+          };
+        }
+        return {
+          success: true,
+          exitCode: 0,
+          stdout: "targeted test passed",
+          stderr: "",
+          durationMs: 5,
+          timedOut: false,
+          truncated: false,
+        };
+      },
+    };
+
+    const gateProvider: LlmProvider = {
+      name: "two-step-fixer",
+      async generateTurn(): Promise<LlmTurnOutput> {
+        turn += 1;
+        return {
+          toolCalls: [
+            {
+              id: `e${turn}`,
+              name: "edit_file",
+              args:
+                turn === 1
+                  ? { path: "src/math.js", search: "a - b", replace: "a + b + 0" }
+                  : { path: "src/math.js", search: "a + b + 0", replace: "a + b" },
+            },
+          ],
+          rawAssistantMessage: { role: "model", parts: [] },
+          usage: {
+            promptTokens: 50,
+            candidateTokens: 15,
+            thoughtTokens: 0,
+            totalTokens: 65,
+            estimatedCostUsd: 0.0001,
+          },
+        };
+      },
+    };
+
+    const gateEvents: RepairEvent[] = [];
+    const gateEngine = new RepairEngine(
+      makeConfig(dir, {
+        sandbox: "docker",
+        testCommand: "npx vitest run tests/math.test.ts",
+        verifyCommand: "npm test",
+        verificationMode: "gate",
+      }),
+      { provider: gateProvider, runner: gateRunner, onEvent: (e) => gateEvents.push(e) },
+    );
+    const gateReport = await gateEngine.run();
+
+    expect(gateReport.outcome).toBe("resolved");
+    expect(gateReport.cycles).toHaveLength(2);
+    expect(gateReport.cycles[0]?.verifyGateRun?.success).toBe(false);
+    expect(gateReport.cycles[1]?.verifyGateRun?.success).toBe(true);
+    expect(gateReport.safety?.verificationScope).toBe("broad");
+    expect(gateReport.safety?.verifyGate?.success).toBe(true);
+    expect(gateEvents.filter((e) => e.type === "verify:gate")).toHaveLength(2);
+
+    // Warn mode: target test passes, verify command fails, repair resolves with warning.
+    const warnDir = await makeTempWorkspace({
+      "src/math.js": "export const add = (a, b) => a - b;\n",
+    });
+    let warnCalls = 0;
+    const warnRunner: CommandRunner = {
+      mode: "docker",
+      async run(command): Promise<ExecutionResult> {
+        warnCalls += 1;
+        if (warnCalls === 1) {
+          return {
+            success: false,
+            exitCode: 1,
+            stdout: "",
+            stderr: "initial failure",
+            durationMs: 5,
+            timedOut: false,
+            truncated: false,
+          };
+        }
+        if (command === "npm test") {
+          return {
+            success: false,
+            exitCode: 1,
+            stdout: "",
+            stderr: "neighbour warning",
+            durationMs: 10,
+            timedOut: false,
+            truncated: false,
+          };
+        }
+        return {
+          success: true,
+          exitCode: 0,
+          stdout: "target passed",
+          stderr: "",
+          durationMs: 5,
+          timedOut: false,
+          truncated: false,
+        };
+      },
+    };
+
+    const warnEngine = new RepairEngine(
+      makeConfig(warnDir, {
+        sandbox: "docker",
+        testCommand: "npx vitest run tests/math.test.ts",
+        verifyCommand: "npm test",
+        verificationMode: "warn",
+      }),
+      {
+        provider: {
+          name: "one-shot",
+          async generateTurn(): Promise<LlmTurnOutput> {
+            return {
+              toolCalls: [
+                {
+                  id: "e1",
+                  name: "edit_file",
+                  args: { path: "src/math.js", search: "a - b", replace: "a + b" },
+                },
+              ],
+              rawAssistantMessage: { role: "model", parts: [] },
+              usage: {
+                promptTokens: 50,
+                candidateTokens: 15,
+                thoughtTokens: 0,
+                totalTokens: 65,
+                estimatedCostUsd: 0.0001,
+              },
+            };
+          },
+        },
+        runner: warnRunner,
+      },
+    );
+    const warnReport = await warnEngine.run();
+
+    expect(warnReport.outcome).toBe("resolved");
+    expect(warnReport.safety?.verifyGate?.success).toBe(false);
+    expect(warnReport.safety?.warnings.map((w) => w.code)).toContain("verify_command_failed");
+  });
+
+  it("enforces writeAllowlist and records security violation when editing outside allowed globs", async () => {
+    const dir = await makeTempWorkspace({
+      "src/app.js": "export const ok = false;\n",
+      "scripts/deploy.js": "export const env = 'dev';\n",
+    });
+
+    const failingRunner: CommandRunner = {
+      mode: "docker",
+      async run(): Promise<ExecutionResult> {
+        return {
+          success: false,
+          exitCode: 1,
+          stdout: "",
+          stderr: "failed",
+          durationMs: 5,
+          timedOut: false,
+          truncated: false,
+        };
+      },
+    };
+
+    const engine = new RepairEngine(
+      makeConfig(dir, {
+        sandbox: "docker",
+        maxIterations: 1,
+        writeScope: { writeAllowlist: ["src/**"] },
+      }),
+      {
+        provider: {
+          name: "out-of-scope",
+          async generateTurn(): Promise<LlmTurnOutput> {
+            return {
+              toolCalls: [
+                {
+                  id: "c1",
+                  name: "edit_file",
+                  args: {
+                    path: "scripts/deploy.js",
+                    search: "dev",
+                    replace: "prod",
+                  },
+                },
+              ],
+              rawAssistantMessage: { role: "model", parts: [] },
+              usage: {
+                promptTokens: 40,
+                candidateTokens: 10,
+                thoughtTokens: 0,
+                totalTokens: 50,
+                estimatedCostUsd: 0.0001,
+              },
+            };
+          },
+        },
+        runner: failingRunner,
+      },
+    );
+
+    const report = await engine.run();
+    expect(report.outcome).toBe("max_iterations");
+    expect(report.securityEvents[0]?.rule).toBe("write_allowlist_denied");
+    expect(await readFile(path.join(dir, "scripts/deploy.js"), "utf8")).toContain("dev");
   });
 });

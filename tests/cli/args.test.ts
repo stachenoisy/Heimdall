@@ -217,6 +217,40 @@ describe("parseCliArgs", () => {
     expect(() => parseCliArgs(["./a", "--target", "./b"])).toThrow(ConfigError);
     expect(() => parseCliArgs(["./a", "./b"])).toThrow(ConfigError);
   });
+
+  it("parses verify-cmd, verification-mode, write-allow, and stateful-path flags", () => {
+    const parsed = parseCliArgs([
+      "--cmd",
+      "npx vitest run tests/auth.test.ts",
+      "--verify-cmd",
+      "npm test",
+      "--verification-mode",
+      "warn",
+      "--write-allow",
+      "src/**",
+      "--write-allow",
+      "tests/**",
+      "--stateful-mode",
+      "flag",
+      "--stateful-path",
+      "**/queues/**",
+      "--stateful-ignore",
+      "src/infra/**",
+    ]);
+
+    expect(parsed.flags).toMatchObject({
+      testCommand: "npx vitest run tests/auth.test.ts",
+      verifyCommand: "npm test",
+      verificationMode: "warn",
+      writeAllowlist: ["src/**", "tests/**"],
+      statefulPathMode: "flag",
+      statefulPathPatterns: ["**/queues/**"],
+      statefulPathIgnore: ["src/infra/**"],
+    });
+
+    expect(() => parseCliArgs(["--verification-mode", "strict"])).toThrow(ConfigError);
+    expect(() => parseCliArgs(["--stateful-mode", "warn"])).toThrow(ConfigError);
+  });
 });
 
 describe("ANSI and CliRenderer", () => {

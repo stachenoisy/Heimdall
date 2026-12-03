@@ -330,6 +330,17 @@ describe("GitHubPrClient & openRepairPullRequest", () => {
         token: "ghp_1234567890123456789012",
       }),
     ).rejects.toThrow(ConfigError);
+
+    await expect(
+      openRepairPullRequest({
+        targetDir: dir,
+        report: makeReport(dir, { outcome: "escalated", rolledBack: false }),
+        repo: "acme/demo",
+        baseBranch: "main",
+        draft: true,
+        token: "ghp_1234567890123456789012",
+      }),
+    ).rejects.toThrow(ConfigError);
   });
 
   it("creates branch, stages patched files, commits, pushes, and truncates PR body <= 60,000 chars", async () => {

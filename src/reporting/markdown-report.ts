@@ -1,4 +1,4 @@
-import type { ExecutionResult, RepairReport } from "../types.js";
+import type { ExecutionResult, RepairReport, SafetySummary } from "../types.js";
 import { sanitizeReportForOutput } from "./json-report.js";
 
 function formatCodeFence(content: string, language = ""): string {
@@ -33,6 +33,73 @@ function renderExecutionSection(title: string, result: ExecutionResult): string 
   return lines.join("\n");
 }
 
+function renderSafetySection(report: RepairReport, safety: SafetySummary): string {
+  const sandboxDetail = safety.networkIsolated
+    ? `\`docker\` (network isolated: \`--network=none\`, \`--cap-drop=ALL\`)`
+    : `\`local\` (not network isolated; command side effects are not rolled back)`;
+
+  const verifyGateDetail = safety.verifyGate
+    ? safety.verifyGate.success
+      ? `Passed (exit 0, ${safety.verifyGate.durationMs} ms)`
+      : `Failed (exit ${safety.verifyGate.exitCode}, ${safety.verifyGate.durationMs} ms)`
+    : "Not executed";
+
+  const allowlistDetail =
+    safety.writeAllowlist && safety.writeAllowlist.length > 0
+      ? safety.writeAllowlist.map((pattern) => `\`${escapeTableCell(pattern)}\``).join(", ")
+      : "Unrestricted (canonical root + deny list)";
+
+  const touchedDetail =
+    safety.touchedFiles.length > 0
+      ? `${safety.touchedFiles.length} file(s): ${safety.touchedFiles.map((f) => `\`${escapeTableCell(f)}\``).join(", ")}`
+      : "None";
+
+  const rollbackDetail = report.rolledBack
+    ? `Rolled back (${report.rolledBackFiles.length} file(s))`
+    : report.patches.length > 0
+      ? `Not rolled back (${report.patches.length} patched file(s) kept)`
+      : "No workspace mutations";
+
+  const lines: string[] = [
+    "## Safety & Verification Evidence",
+    "",
+    "| Check | Detail |",
+    "| --- | --- |",
+    `| Sandbox Mode | ${sandboxDetail} |`,
+    `| Test Command | \`${escapeTableCell(safety.testCommand)}\` |`,
+    `| Verify Command | \`${escapeTableCell(safety.verifyCommand)}\` (mode: \`${safety.verificationMode}\`, scope: \`${safety.verificationScope}\`) |`,
+    `| Verify Gate Result | ${escapeTableCell(verifyGateDetail)} |`,
+    `| Stateful Path Policy | \`${safety.statefulPathMode}\` |`,
+    `| Write Allowlist | ${allowlistDetail} |`,
+    `| Touched Files | ${touchedDetail} |`,
+    `| Rollback Status | ${escapeTableCell(rollbackDetail)} |`,
+  ];
+
+  if (safety.warnings.length > 0) {
+    lines.push("", "### Safety Warnings", "");
+    for (const warning of safety.warnings) {
+      lines.push(`- **\`${warning.code}\`**: ${warning.message}`);
+    }
+  }
+
+  if (safety.statefulPathHits.length > 0) {
+    lines.push(
+      "",
+      "### Out-of-Repo State Risks",
+      "",
+      "| Cycle | Path | Matched Pattern | Action |",
+      "| --- | --- | --- | --- |",
+    );
+    for (const hit of safety.statefulPathHits) {
+      lines.push(
+        `| ${hit.cycle} | \`${escapeTableCell(hit.path)}\` | \`${escapeTableCell(hit.pattern)}\` | \`${hit.action}\` |`,
+      );
+    }
+  }
+
+  return lines.join("\n");
+}
+
 export function generateMarkdownReport(inputReport: RepairReport): string {
   const report = sanitizeReportForOutput(inputReport);
   const lines: string[] = [
@@ -57,10 +124,18 @@ export function generateMarkdownReport(inputReport: RepairReport): string {
     lines.push("", `> **Reason:** ${report.failureReason}`);
   }
 
+  if (report.safety) {
+    lines.push("", renderSafetySection(report, report.safety));
+  }
+
   lines.push("", renderExecutionSection("Initial Test Failure", report.initialFailure));
 
   if (report.finalVerification) {
     lines.push("", renderExecutionSection("Final Verification", report.finalVerification));
+  }
+
+  if (report.safety?.verifyGate && report.safety.verifyCommand !== report.safety.testCommand) {
+    lines.push("", renderExecutionSection("Verify Gate Output", report.safety.verifyGate));
   }
 
   lines.push("", "## Repair Cycles", "");
@@ -80,11 +155,14 @@ export function generateMarkdownReport(inputReport: RepairReport): string {
               )
               .join(", ")
           : "None";
-      const verification = cycle.verificationRun
+      const baseVerification = cycle.verificationRun
         ? cycle.verificationRun.success
           ? "Passed"
           : `Failed (exit ${cycle.verificationRun.exitCode})`
         : "Skipped";
+      const verification = cycle.verifyGateRun
+        ? `${baseVerification} (gate: ${cycle.verifyGateRun.success ? "Passed" : `Failed exit ${cycle.verifyGateRun.exitCode}`})`
+        : baseVerification;
       lines.push(
         `| ${cycle.cycle} | ${cycle.durationMs} | ${escapeTableCell(toolList)} | ${escapeTableCell(verification)} | ${cycle.usage.totalTokens} |`,
       );

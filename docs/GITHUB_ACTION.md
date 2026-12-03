@@ -12,6 +12,12 @@ Heimdall v1.1 ships a composite GitHub Action (`action.yml`) and a hardened VCS 
 | :--- | :--- | :--- |
 | `target-dir` | `.` | Target repository directory to inspect and repair. |
 | `test-command` | `npm test` | Operator-configured test command executed inside the sandbox. |
+| `verify-command` | `""` | Final verification gate command (for example the full test suite). Defaults to `test-command`. |
+| `verification-mode` | `gate` | How `verify-command` is applied: `gate` (must pass) or `warn` (report only). |
+| `write-allowlist` | `""` | Optional comma-separated workspace-relative globs restricting agent writes. |
+| `stateful-path-mode` | `block` | How writes to stateful paths (migrations, infra, CI, queues) are handled: `block`, `flag`, or `off`. |
+| `stateful-path-patterns` | `""` | Optional comma-separated extra stateful path globs. |
+| `stateful-path-ignore` | `""` | Optional comma-separated globs exempted from stateful path classification. |
 | `provider` | `gemini` | LLM provider: `gemini`, `vertex`, or `ollama`. |
 | `model` | `gemini-3.8-flash` | Model ID to use for repair. |
 | `gemini-api-key` | `""` | Gemini API key (required when `provider: gemini`). |
@@ -35,7 +41,7 @@ Heimdall v1.1 ships a composite GitHub Action (`action.yml`) and a hardened VCS 
 
 | Output | Description |
 | :--- | :--- |
-| `outcome` | Final `RepairOutcome` (`already_passing`, `resolved`, `dry_run_resolved`, `max_iterations`, `token_budget_exceeded`, `aborted`, `error`). |
+| `outcome` | Final `RepairOutcome` (`already_passing`, `resolved`, `dry_run_resolved`, `escalated`, `max_iterations`, `token_budget_exceeded`, `aborted`, `error`). |
 | `report-json` | Path to the generated JSON diagnostic report. |
 
 ---
@@ -102,9 +108,9 @@ jobs:
 
 When `--create-pr` (`HEIMDALL_CREATE_PR=true`) is enabled from the CLI or GitHub Action:
 
-1. **Resolution Gate:** `openRepairPullRequest()` (`src/vcs/github-pr.ts`) runs **only** when `report.outcome === "resolved"`, `!config.dryRun`, `!report.rolledBack`, and `report.patches.length > 0`. Dry runs and failed repairs never push branches or open PRs.
+1. **Resolution Gate:** `openRepairPullRequest()` (`src/vcs/github-pr.ts`) runs **only** when `report.outcome === "resolved"`, `!config.dryRun`, `!report.rolledBack`, and `report.patches.length > 0`. Dry runs, escalated runs, and failed repairs never push branches or open PRs.
 2. **Branch Creation & Commit:** `GitRepository` (`src/vcs/git.ts`) creates `heimdall/fix-<shortRunId>`, stages only `report.patches.map(p => p.path)` with `git add -- ...`, commits with an RCA title (`fix(heimdall): <summary>`, capped at `72` chars), and pushes to `origin`.
-3. **Pull Request Creation:** `GitHubPrClient` posts to `/repos/<owner>/<repo>/pulls` with the redacted Markdown report (`<= 60,000` chars) and `draft: true` by default (`--pr-draft`).
+3. **Pull Request Creation:** `GitHubPrClient` posts to `/repos/<owner>/<repo>/pulls` with the redacted Markdown report (`<= 60,000` chars) and `draft: true` by default (`--pr-draft`). Every PR body includes the **Safety & Verification Evidence** section detailing sandbox mode, exact test and verify commands, verification scope, write allowlist, stateful path flags, touched files, and rollback status.
 
 ### CLI Usage for Local PR Creation
 

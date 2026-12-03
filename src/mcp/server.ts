@@ -6,8 +6,9 @@ import type { CommandRunner } from "../sandbox/runner.js";
 import { WorkspaceTransaction } from "../sandbox/transaction.js";
 import { createSecurityPolicy } from "../security/policy.js";
 import { SecretRedactor } from "../security/redactor.js";
+import { WriteScopeGuard } from "../security/write-scope.js";
 import { ToolExecutor } from "../tools/executor.js";
-import type { SandboxMode, SecurityPolicy } from "../types.js";
+import type { SandboxMode, SecurityPolicy, WriteScopeOptions } from "../types.js";
 import {
   EmptyToolArgsSchema,
   extractValidJsonRpcId,
@@ -31,6 +32,7 @@ export interface HeimdallMcpServerOptions {
   readonly passEnv?: readonly string[];
   readonly policy?: SecurityPolicy;
   readonly redactor?: SecretRedactor;
+  readonly writeScope?: WriteScopeOptions;
 }
 
 const TOOL_EXECUTOR_MAP: Readonly<Record<string, string>> = {
@@ -41,6 +43,17 @@ const TOOL_EXECUTOR_MAP: Readonly<Record<string, string>> = {
   heimdall_write_file: "write_file",
   heimdall_run_tests: "run_tests",
 };
+
+function createWriteScope(options?: WriteScopeOptions): WriteScopeGuard {
+  try {
+    return new WriteScopeGuard(options);
+  } catch (error) {
+    throw new ConfigError(
+      `Invalid MCP write scope: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+}
 
 interface McpToolCallResult {
   readonly content: readonly [{ readonly type: "text"; readonly text: string }];
@@ -118,6 +131,7 @@ export class HeimdallMcpServer {
       redactor,
       testCommand: options.testCommand,
       commandTimeoutMs: options.commandTimeoutMs,
+      writeScope: createWriteScope(options.writeScope),
     });
 
     return new HeimdallMcpServer(executor, transaction, redactor);

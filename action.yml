@@ -15,6 +15,30 @@ inputs:
     description: "Test command executed inside the sandbox."
     required: false
     default: "npm test"
+  verify-command:
+    description: "Final verification gate command (for example the full test suite). Defaults to test-command."
+    required: false
+    default: ""
+  verification-mode:
+    description: "How verify-command is applied: gate (must pass) or warn (report only)."
+    required: false
+    default: "gate"
+  write-allowlist:
+    description: "Optional comma-separated workspace-relative globs restricting agent writes."
+    required: false
+    default: ""
+  stateful-path-mode:
+    description: "How writes to stateful paths (migrations, infra, CI, queues) are handled: block, flag, or off."
+    required: false
+    default: "block"
+  stateful-path-patterns:
+    description: "Optional comma-separated extra stateful path globs."
+    required: false
+    default: ""
+  stateful-path-ignore:
+    description: "Optional comma-separated globs exempted from stateful path classification."
+    required: false
+    default: ""
   provider:
     description: "LLM provider: gemini, vertex, or ollama."
     required: false
@@ -111,6 +135,12 @@ runs:
         HEIMDALL_ACTION_PATH: ${{ github.action_path }}
         INPUT_TARGET_DIR: ${{ inputs.target-dir }}
         INPUT_TEST_COMMAND: ${{ inputs.test-command }}
+        HEIMDALL_VERIFY_CMD: ${{ inputs.verify-command }}
+        HEIMDALL_VERIFICATION_MODE: ${{ inputs.verification-mode }}
+        HEIMDALL_WRITE_ALLOWLIST: ${{ inputs.write-allowlist }}
+        HEIMDALL_STATEFUL_PATH_MODE: ${{ inputs.stateful-path-mode }}
+        HEIMDALL_STATEFUL_PATHS: ${{ inputs.stateful-path-patterns }}
+        HEIMDALL_STATEFUL_IGNORE: ${{ inputs.stateful-path-ignore }}
         INPUT_REPORT_JSON: ${{ inputs.report-json }}
         INPUT_REPORT_MARKDOWN: ${{ inputs.report-markdown }}
         HEIMDALL_PROVIDER: ${{ inputs.provider }}

@@ -4,6 +4,20 @@ All notable changes to `@heimdall/core` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Out-of-Repo Stateful Path Guard & Human Escalation (`src/security/write-scope.ts`):**
+  - Added `WriteScopeGuard` with built-in globs for database migrations, schemas, seeds, infrastructure-as-code, containers/Kubernetes manifests, CI workflows, queue definitions, and production configs (`--stateful-mode block|flag|off`, `--stateful-path`, `--stateful-ignore`).
+  - Default `block` mode refuses stateful writes (`StatefulPathBlockedError`), rolls back all prior edits in the run, blocks PR creation, emits `run:escalated`, and exits with `outcome: "escalated"` (CLI exit code `3`).
+  - Added optional per-repo `writeAllowlist` (`--write-allow` / `HEIMDALL_WRITE_ALLOWLIST`) across `repair`, `mcp`, `observe`, and `action.yml`.
+- **Two-Stage Verification Gate & Narrow-Command Detection (`src/security/verification.ts`):**
+  - Added operator-configured `verifyCommand` (`--verify-cmd` / `HEIMDALL_VERIFY_CMD`, defaulting to `testCommand`) and `verificationMode` (`--verification-mode gate|warn`, defaulting to `gate`) so narrow test runs can be gated by the full suite before resolving.
+  - Added startup and report warnings for narrow test/verify commands and `local` sandbox mode side effects.
+- **Safety & Verification Evidence in Reports and Draft PRs (`src/reporting/`):**
+  - Added structured `report.safety` (`SafetySummary`) and rendered a `Safety & Verification Evidence` section in Markdown (used for GitHub PR bodies), HTML, and JSON reports covering sandbox isolation, commands executed, verify gate output, write allowlist, stateful path hits, warnings, and rollback status.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added

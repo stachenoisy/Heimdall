@@ -5,18 +5,28 @@ import { z } from "zod";
 import { ConfigError } from "../errors.js";
 import { VERTEX_LOCATION_REGEX, VERTEX_PROJECT_REGEX } from "../llm/vertex-provider.js";
 import { createSecurityPolicy } from "../security/policy.js";
+import { compileGlob, MAX_SCOPE_PATTERNS } from "../security/write-scope.js";
 import type {
   HeimdallConfig,
   OutputFormat,
   ProviderName,
   SandboxMode,
   SecurityPolicy,
+  StatefulPathMode,
+  VerificationMode,
+  WriteScopeOptions,
 } from "../types.js";
 import { DEFAULT_GEMINI_MODEL, DEFAULT_OLLAMA_MODEL } from "./models.js";
 
 export interface CliConfigFlags {
   readonly targetDir?: string;
   readonly testCommand?: string;
+  readonly verifyCommand?: string;
+  readonly verificationMode?: VerificationMode;
+  readonly writeAllowlist?: readonly string[];
+  readonly statefulPathMode?: StatefulPathMode;
+  readonly statefulPathPatterns?: readonly string[];
+  readonly statefulPathIgnore?: readonly string[];
   readonly provider?: ProviderName;
   readonly model?: string;
   readonly apiKey?: string;
@@ -98,6 +108,32 @@ const HttpUrlSchema = (label: string, plainHttpPolicy: "always" | "loopback" | "
       message: `${label} must be a valid ${plainHttpPolicy === "always" ? "http(s)" : "https (or loopback http)"} URL without embedded credentials.`,
     });
 
+function isValidGlob(value: string): boolean {
+  try {
+    compileGlob(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const GlobListSchema = (label: string) =>
+  z
+    .array(
+      noNullBytes(label)
+        .trim()
+        .min(1)
+        .max(256)
+        .refine((val) => !val.split(/[\\/]/).includes(".."), {
+          message: `${label} entries must not contain ".." segments.`,
+        })
+        .refine(isValidGlob, { message: `${label} contains an invalid glob pattern.` }),
+    )
+    .max(MAX_SCOPE_PATTERNS);
+
+const VerificationModeSchema = z.enum(["gate", "warn"]);
+const StatefulPathModeSchema = z.enum(["block", "flag", "off"]);
+
 const PolicyOverrideSchema = z
   .object({
     maxFileReadBytes: z
@@ -125,6 +161,12 @@ const RcFileSchema = z
   .object({
     targetDir: noNullBytes("targetDir").trim().min(1).optional(),
     testCommand: noNullBytes("testCommand").trim().min(1).optional(),
+    verifyCommand: noNullBytes("verifyCommand").trim().min(1).optional(),
+    verificationMode: VerificationModeSchema.optional(),
+    writeAllowlist: GlobListSchema("writeAllowlist").optional(),
+    statefulPathMode: StatefulPathModeSchema.optional(),
+    statefulPathPatterns: GlobListSchema("statefulPathPatterns").optional(),
+    statefulPathIgnore: GlobListSchema("statefulPathIgnore").optional(),
     provider: z.enum(["gemini", "vertex", "ollama"]).optional(),
     model: z.string().trim().min(1).optional(),
     vertexProject: z
@@ -160,6 +202,16 @@ const MergedConfigSchema = z
   .object({
     targetDir: noNullBytes("targetDir").trim().min(1),
     testCommand: noNullBytes("testCommand").trim().min(1),
+    verifyCommand: noNullBytes("verifyCommand").trim().min(1).optional(),
+    verificationMode: VerificationModeSchema,
+    writeScope: z
+      .object({
+        writeAllowlist: GlobListSchema("writeAllowlist").optional(),
+        statefulPathMode: StatefulPathModeSchema,
+        statefulPathPatterns: GlobListSchema("statefulPathPatterns").optional(),
+        statefulPathIgnore: GlobListSchema("statefulPathIgnore").optional(),
+      })
+      .strict(),
     provider: z.enum(["gemini", "vertex", "ollama"]),
     model: z.string().trim().min(1),
     apiKey: z.string().trim(),
@@ -447,6 +499,26 @@ export async function loadConfig(
       }
     : undefined;
 
+  const writeScope: WriteScopeOptions = {
+    writeAllowlist:
+      cliFlags.writeAllowlist ??
+      parsePassEnvList(env.HEIMDALL_WRITE_ALLOWLIST) ??
+      rcConfig.writeAllowlist,
+    statefulPathMode:
+      cliFlags.statefulPathMode ??
+      (nonEmpty(env.HEIMDALL_STATEFUL_PATH_MODE) as StatefulPathMode | undefined) ??
+      rcConfig.statefulPathMode ??
+      "block",
+    statefulPathPatterns:
+      cliFlags.statefulPathPatterns ??
+      parsePassEnvList(env.HEIMDALL_STATEFUL_PATHS) ??
+      rcConfig.statefulPathPatterns,
+    statefulPathIgnore:
+      cliFlags.statefulPathIgnore ??
+      parsePassEnvList(env.HEIMDALL_STATEFUL_IGNORE) ??
+      rcConfig.statefulPathIgnore,
+  };
+
   const mergedCandidate = {
     targetDir: path.resolve(cwd, rawTargetDir),
     testCommand:
@@ -454,6 +526,16 @@ export async function loadConfig(
       nonEmpty(env.TEST_CMD) ??
       rcConfig.testCommand ??
       "npm test",
+    verifyCommand:
+      nonEmpty(cliFlags.verifyCommand) ??
+      nonEmpty(env.HEIMDALL_VERIFY_CMD) ??
+      rcConfig.verifyCommand,
+    verificationMode:
+      cliFlags.verificationMode ??
+      (nonEmpty(env.HEIMDALL_VERIFICATION_MODE) as VerificationMode | undefined) ??
+      rcConfig.verificationMode ??
+      "gate",
+    writeScope,
     provider: providerCandidate,
     model: nonEmpty(cliFlags.model) ?? envModel ?? rcConfig.model ?? defaultModelForProvider,
     apiKey: nonEmpty(cliFlags.apiKey) ?? envApiKey ?? "",

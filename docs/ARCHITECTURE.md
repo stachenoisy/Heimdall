@@ -7,8 +7,10 @@ Heimdall (`@heimdall/core`) is a modular TypeScript repair platform built around
 1. **Configuration & Model Catalog (`src/config/`):**
    - `models.ts` defines supported Gemini models (`gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-4-argon`), pricing metadata, legacy model detection, default Ollama model (`qwen2.5-coder:14b`), and cost estimation.
    - `loader.ts` merges `.heimdallrc.json`, environment variables, and CLI flags using strict Zod v4 schemas (`ConfigError` on `NaN`, `Infinity`, out-of-range limits, or invalid fields). To prevent untrusted target repositories from overriding `testCommand`, `SecurityPolicy` limits, or report paths, `.heimdallrc.json` inside `targetDir` is never auto-loaded unless explicitly passed via `--config`; `cwd/.heimdallrc.json` is auto-discovered only when `realpath(cwd)` sits strictly outside `realpath(targetDir)`, and config reads reject symlinks, non-regular files, and files over 64 KiB.
-2. **Security & Redaction (`src/security/`):**
+2. **Security, Write Scope & Verification (`src/security/`):**
    - `policy.ts` defines `DEFAULT_SECURITY_POLICY`, `createSecurityPolicy`, and `assertPathAllowed` for denied directories and sensitive file patterns.
+   - `write-scope.ts` (`WriteScopeGuard`, `DEFAULT_STATEFUL_PATH_PATTERNS`, `StatefulPathBlockedError`) enforces optional per-repo `writeAllowlist` globs and classifies out-of-repo stateful paths (migrations, SQL/Prisma schemas, IaC, containers/k8s, CI pipelines, queues, production configs). Default `block` mode refuses the write and triggers escalation + rollback; `flag` mode allows it with structured PR/report warnings.
+   - `verification.ts` (`isNarrowVerificationCommand`, `buildSafetySummary`) detects narrow single-test/filtered verification commands and constructs the `SafetySummary` evidence attached to every `RepairReport` and GitHub PR body.
    - `redactor.ts` provides linear-time (`ReDoS`-safe) secret scrubbing for API keys, bearer/basic credentials, authenticated URLs, and PEM private key blocks across prompts, logs, errors, PR bodies, MCP responses, and reports.
 3. **Sandbox & Transaction Layer (`src/sandbox/`):**
    - `path-guard.ts` anchors `targetDir` with `fs.realpath` and walks path segments with `lstat` to block traversal, outside-root symlinks, write symlinks/hardlinks, NTFS ADS, and Windows reserved device names.
@@ -82,12 +84,16 @@ stateDiagram-v2
     BudgetGuard --> ModelTurn: "usedTokens < maxTokenBudget and not aborted"
     BudgetGuard --> Rollback: "Budget exceeded or aborted"
 
-    ModelTurn --> ToolExecution: "Validate ToolCall args with Zod"
+    ModelTurn --> ToolExecution: "Validate ToolCall args with Zod + WriteScopeGuard"
+    ToolExecution --> Rollback: "Stateful path blocked (escalated)"
     ToolExecution --> VerifyCheck: "Mutations applied or run_tests called"
     ToolExecution --> ReActCycle: "Read-only inspection cycle"
 
-    VerifyCheck --> ResolvedCheck: "exitCode === 0"
-    VerifyCheck --> ReActCycle: "exitCode !== 0"
+    VerifyCheck --> VerifyGate: "testCommand exitCode === 0"
+    VerifyCheck --> ReActCycle: "testCommand exitCode !== 0"
+
+    VerifyGate --> ResolvedCheck: "verifyCommand passed (or verificationMode === warn)"
+    VerifyGate --> ReActCycle: "verifyCommand failed in gate mode"
 
     ResolvedCheck --> Rollback: "dryRun === true"
     ResolvedCheck --> Complete: "dryRun === false (resolved)"
@@ -170,7 +176,9 @@ src/
 │   └── transaction.ts        # Pre-mutation snapshot, diff, and rollback manager
 ├── security/
 │   ├── policy.ts             # SecurityPolicy defaults and path denial rules
-│   └── redactor.ts           # Linear-time secret scrubber
+│   ├── redactor.ts           # Linear-time secret scrubber
+│   ├── verification.ts       # Narrow-command detection & SafetySummary builder
+│   └── write-scope.ts        # Write allowlist & out-of-repo stateful path guard
 ├── tools/
 │   ├── definitions.ts        # 6 agent function declarations
 │   └── executor.ts           # Zod-validated tool dispatcher

@@ -51,7 +51,7 @@ const ObserverTargetSchema = z
       .array(noNullBytes("writeAllowlist").trim().min(1).max(256))
       .max(256)
       .optional(),
-    provider: z.enum(["gemini", "vertex", "ollama"]).optional(),
+    provider: z.enum(["gemini", "vertex", "ollama", "openrouter"]).optional(),
     model: z.string().trim().min(1).optional(),
     sandbox: z.enum(["local", "docker"]).optional(),
     dryRun: z.boolean().optional(),

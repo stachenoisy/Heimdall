@@ -362,4 +362,54 @@ describe("loadConfig", () => {
       loadConfig({ targetDir: dir, writeAllowlist: ["../outside/**"] }, { cwd: dir, env: baseEnv }),
     ).rejects.toThrow(ConfigError);
   });
+
+  it("loads OpenRouter defaults, isolates OPENROUTER_API_KEY, and validates URLs/headers", async () => {
+    const dir = await makeTempDir();
+
+    const openrouter = await loadConfig(
+      { targetDir: dir, provider: "openrouter" },
+      {
+        cwd: dir,
+        env: {
+          GEMINI_API_KEY: "gemini-should-not-be-used-for-openrouter",
+          OPENROUTER_API_KEY: "sk-or-v1-isolated-key",
+          OPENROUTER_SITE_URL: "https://example.com",
+          OPENROUTER_APP_NAME: "Heimdall Bot",
+        },
+      },
+    );
+    expect(openrouter.provider).toBe("openrouter");
+    expect(openrouter.model).toBe("anthropic/claude-sonnet-4");
+    expect(openrouter.apiKey).toBe("sk-or-v1-isolated-key");
+    expect(openrouter.openRouterBaseUrl).toBe("https://openrouter.ai/api/v1");
+    expect(openrouter.openRouterSiteUrl).toBe("https://example.com");
+    expect(openrouter.openRouterAppName).toBe("Heimdall Bot");
+
+    // Must NOT fall back to GEMINI_API_KEY when provider is openrouter.
+    await expect(
+      loadConfig(
+        { targetDir: dir, provider: "openrouter" },
+        { cwd: dir, env: { GEMINI_API_KEY: "gemini-only-key" } },
+      ),
+    ).rejects.toThrow(ConfigError);
+
+    // Rejects non-loopback plain http openRouterBaseUrl and CR/LF in openRouterAppName.
+    await expect(
+      loadConfig(
+        {
+          targetDir: dir,
+          provider: "openrouter",
+          openRouterBaseUrl: "http://openrouter.ai/api/v1",
+        },
+        { cwd: dir, env: { OPENROUTER_API_KEY: "sk-or-v1-isolated-key" } },
+      ),
+    ).rejects.toThrow(ConfigError);
+
+    await expect(
+      loadConfig(
+        { targetDir: dir, provider: "openrouter", openRouterAppName: "Bad\nHeader" },
+        { cwd: dir, env: { OPENROUTER_API_KEY: "sk-or-v1-isolated-key" } },
+      ),
+    ).rejects.toThrow(ConfigError);
+  });
 });

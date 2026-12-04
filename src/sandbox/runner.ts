@@ -41,6 +41,7 @@ const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const BLOCKED_EXACT_ENV_UPPER = new Set<string>([
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
+  "OPENROUTER_API_KEY",
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "GITHUB_TOKEN",

@@ -36,12 +36,15 @@ When the first argument is omitted, a path, or a flag (e.g., `heimdall ./repo --
 | `--stateful-mode <mode>` | `HEIMDALL_STATEFUL_PATH_MODE` | `block` | Out-of-repo stateful path policy: `block` (refuse & escalate, exit `3`), `flag`, or `off`. |
 | `--stateful-path <glob>` | `HEIMDALL_STATEFUL_PATHS` | - | Extra stateful glob appended to built-in migration/infra/CI/queue defaults. |
 | `--stateful-ignore <glob>` | `HEIMDALL_STATEFUL_IGNORE` | - | Glob exempted from stateful path classification (e.g., `src/infra/**`). |
-| `--provider <name>` | `HEIMDALL_PROVIDER` | `gemini` | `gemini`, `vertex`, or `ollama`. |
-| `-m, --model <name>` | `HEIMDALL_MODEL` | `gemini-3.8-flash` (`qwen2.5-coder:14b` for Ollama) | `GEMINI_MODEL` and `MODEL_NAME` also accepted. |
-| `--api-key <key>` | `GEMINI_API_KEY` | `""` | `GOOGLE_API_KEY` also accepted; required when `provider=gemini`. |
+| `--provider <name>` | `HEIMDALL_PROVIDER` | `gemini` | `gemini`, `vertex`, `ollama`, or `openrouter`. |
+| `-m, --model <name>` | `HEIMDALL_MODEL` | `gemini-3.8-flash` (`qwen2.5-coder:14b` for Ollama, `anthropic/claude-sonnet-4` for OpenRouter) | `GEMINI_MODEL` and `MODEL_NAME` also accepted. |
+| `--api-key <key>` | `GEMINI_API_KEY` / `OPENROUTER_API_KEY` | `""` | `GOOGLE_API_KEY` also accepted for Gemini; `OPENROUTER_API_KEY` required when `provider=openrouter`. |
 | `--vertex-project <id>` | `GOOGLE_CLOUD_PROJECT` | - | Required when `provider=vertex`. |
 | `--vertex-location <loc>` | `GOOGLE_CLOUD_LOCATION` | `us-central1` | Google Cloud Vertex AI region. |
 | `--ollama-url <url>` | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | `http:`/`https:` URL without embedded credentials. |
+| `--openrouter-url <url>` | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | `https:` URL (or loopback `http:`) without embedded credentials. |
+| `--openrouter-site-url <url>` | `OPENROUTER_SITE_URL` | - | Optional `HTTP-Referer` URL sent to OpenRouter. |
+| `--openrouter-app-name <name>` | `OPENROUTER_APP_NAME` | `Heimdall` | Optional `X-Title` header (no CR/LF). |
 | `-i, --max-iterations <n>` | `MAX_ITERATIONS` | `8` | Integer `1..25`. |
 | `--max-tokens <n>` | `MAX_TOKEN_BUDGET` | `250000` | Integer `1000..2000000`. |
 | `--timeout <ms>` | `COMMAND_TIMEOUT_MS` | `60000` | Integer `1000..300000`. |
@@ -62,7 +65,7 @@ When the first argument is omitted, a path, or a flag (e.g., `heimdall ./repo --
 | `-q, --quiet` | - | `false` | Suppress progress lines (summary/JSON still emitted). |
 | `-v, --verbose` | - | `false` | Print model thoughts and tool-call argument previews. |
 | `-h, --help` | - | - | Show help text and exit `0`. |
-| `-V, --version` | - | - | Print `heimdall 1.2.0` and exit `0`. |
+| `-V, --version` | - | - | Print `heimdall 1.3.0` and exit `0`. |
 
 ### `mcp`, `observe`, and `bench` Flags
 

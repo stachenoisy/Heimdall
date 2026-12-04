@@ -40,7 +40,7 @@ inputs:
     required: false
     default: ""
   provider:
-    description: "LLM provider: gemini, vertex, or ollama."
+    description: "LLM provider: gemini, vertex, ollama, or openrouter."
     required: false
     default: "gemini"
   model:
@@ -63,6 +63,22 @@ inputs:
     description: "Ollama base URL (when provider is ollama)."
     required: false
     default: "http://127.0.0.1:11434"
+  openrouter-api-key:
+    description: "OpenRouter API key (required when provider is openrouter)."
+    required: false
+    default: ""
+  openrouter-base-url:
+    description: "OpenRouter API base URL (when provider is openrouter)."
+    required: false
+    default: "https://openrouter.ai/api/v1"
+  openrouter-site-url:
+    description: "Optional HTTP-Referer URL sent to OpenRouter."
+    required: false
+    default: ""
+  openrouter-app-name:
+    description: "Optional X-Title app name sent to OpenRouter."
+    required: false
+    default: "Heimdall"
   max-iterations:
     description: "Maximum ReAct repair cycles (1..25)."
     required: false
@@ -149,6 +165,10 @@ runs:
         GOOGLE_CLOUD_PROJECT: ${{ inputs.vertex-project }}
         GOOGLE_CLOUD_LOCATION: ${{ inputs.vertex-location }}
         OLLAMA_BASE_URL: ${{ inputs.ollama-base-url }}
+        OPENROUTER_API_KEY: ${{ inputs.openrouter-api-key }}
+        OPENROUTER_BASE_URL: ${{ inputs.openrouter-base-url }}
+        OPENROUTER_SITE_URL: ${{ inputs.openrouter-site-url }}
+        OPENROUTER_APP_NAME: ${{ inputs.openrouter-app-name }}
         MAX_ITERATIONS: ${{ inputs.max-iterations }}
         MAX_TOKEN_BUDGET: ${{ inputs.max-token-budget }}
         COMMAND_TIMEOUT_MS: ${{ inputs.command-timeout-ms }}

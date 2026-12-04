@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { SecurityViolationError } from "../errors.js";
 import type { StatefulPathMode, WriteScopeOptions } from "../types.js";
+
+export const STATEFUL_POLICY_VERSION = "1.0.0";
 
 /**
  * Built-in globs for files whose effect lives outside the repository once merged:
@@ -71,9 +74,12 @@ export const MAX_SCOPE_PATTERNS = 256;
 export const MAX_SCOPE_PATTERN_LENGTH = 256;
 
 export interface ResolvedWriteScope {
+  readonly policyVersion: string;
+  readonly rulesetHash: string;
   readonly mode: StatefulPathMode;
   readonly allowlist: readonly string[] | null;
   readonly statefulPatterns: readonly string[];
+  readonly extraStatefulPatterns: readonly string[];
   readonly ignorePatterns: readonly string[];
 }
 
@@ -164,6 +170,15 @@ function normalizeRelativePath(relativePath: string): string {
   return relativePath.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
+export function computeStatefulRulesetHash(input: {
+  readonly policyVersion: string;
+  readonly mode: StatefulPathMode;
+  readonly statefulPatterns: readonly string[];
+  readonly ignorePatterns: readonly string[];
+}): string {
+  return `sha256:${createHash("sha256").update(JSON.stringify(input), "utf8").digest("hex")}`;
+}
+
 export function resolveWriteScope(options?: WriteScopeOptions): ResolvedWriteScope {
   const extra = options?.statefulPathPatterns ?? [];
   const ignore = options?.statefulPathIgnore ?? [];
@@ -174,11 +189,23 @@ export function resolveWriteScope(options?: WriteScopeOptions): ResolvedWriteSco
     throw new TypeError(`Write scope accepts at most ${MAX_SCOPE_PATTERNS} patterns in total.`);
   }
 
+  const mode = options?.statefulPathMode ?? "block";
+  const statefulPatterns = [...DEFAULT_STATEFUL_PATH_PATTERNS, ...extra];
+  const ignorePatterns = [...ignore];
+
   return {
-    mode: options?.statefulPathMode ?? "block",
+    policyVersion: STATEFUL_POLICY_VERSION,
+    rulesetHash: computeStatefulRulesetHash({
+      policyVersion: STATEFUL_POLICY_VERSION,
+      mode,
+      statefulPatterns,
+      ignorePatterns,
+    }),
+    mode,
     allowlist: allowlist && allowlist.length > 0 ? [...allowlist] : null,
-    statefulPatterns: [...DEFAULT_STATEFUL_PATH_PATTERNS, ...extra],
-    ignorePatterns: [...ignore],
+    statefulPatterns,
+    extraStatefulPatterns: [...extra],
+    ignorePatterns,
   };
 }
 
@@ -221,6 +248,33 @@ export class WriteScopeGuard {
     }
     const target = normalizeRelativePath(relativePath);
     return this.allowlist.some((entry) => entry.regex.test(target));
+  }
+
+  public matchAllowlist(relativePath: string): string | undefined {
+    if (!this.allowlist) {
+      return undefined;
+    }
+    const target = normalizeRelativePath(relativePath);
+    return this.allowlist.find((entry) => entry.regex.test(target))?.source;
+  }
+
+  public checkPath(relativePath: string): {
+    readonly allowlistStatus: "allowed" | "unrestricted" | "denied";
+    readonly matchedAllowlistPattern?: string;
+    readonly statefulPattern?: string;
+  } {
+    const matchedAllowlistPattern = this.matchAllowlist(relativePath);
+    const allowlistStatus: "allowed" | "unrestricted" | "denied" = !this.allowlist
+      ? "unrestricted"
+      : matchedAllowlistPattern !== undefined
+        ? "allowed"
+        : "denied";
+    const statefulPattern = this.matchStateful(relativePath);
+    return {
+      allowlistStatus,
+      ...(matchedAllowlistPattern !== undefined ? { matchedAllowlistPattern } : {}),
+      ...(statefulPattern !== undefined ? { statefulPattern } : {}),
+    };
   }
 
   public assertWritable(relativePath: string): WriteClassification {

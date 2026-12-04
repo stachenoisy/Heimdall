@@ -1,6 +1,6 @@
 # LLM Providers & Plugin Registry
 
-Heimdall v1.1 decouples the ReAct repair engine from any single model vendor via the `LlmProvider` interface (`src/llm/provider.ts`) and the provider registry in `src/llm/factory.ts`. Three backends ship out of the box (Google Gemini Developer API, Google Cloud Vertex AI, and local/self-hosted Ollama), and custom providers can be registered at runtime.
+Heimdall decouples the ReAct repair engine from any single model vendor via the `LlmProvider` interface (`src/llm/provider.ts`) and the provider registry in `src/llm/factory.ts`. Four backends ship out of the box (Google Gemini Developer API, Google Cloud Vertex AI, local/self-hosted Ollama, and OpenRouter), and custom providers can be registered at runtime.
 
 ---
 
@@ -11,6 +11,7 @@ Heimdall v1.1 decouples the ReAct repair engine from any single model vendor via
 | `gemini` *(Default)* | `GeminiProvider` (`"gemini"`) | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `gemini-3.8-flash` | `MODEL_CATALOG` per-1M token pricing |
 | `vertex` | `VertexProvider` (`"google-vertex"`) | Application Default Credentials (ADC) + `GOOGLE_CLOUD_PROJECT` | `gemini-3.8-flash` | `MODEL_CATALOG` per-1M token pricing |
 | `ollama` | `OllamaProvider` (`"ollama"`) | Local or HTTP(S) `/api/chat` (`http://127.0.0.1:11434`) | `qwen2.5-coder:14b` | `$0.00` (`estimatedCostUsd: 0`) |
+| `openrouter` | `OpenRouterProvider` (`"openrouter"`) | `OPENROUTER_API_KEY` + `https://openrouter.ai/api/v1` | `anthropic/claude-sonnet-4` | Uses `usage.cost` from API response when provided (`0` fallback) |
 
 ---
 
@@ -47,7 +48,7 @@ CLI flags: `--provider vertex`, `--vertex-project <id>`, `--vertex-location <reg
 
 ## 3. Local & Self-Hosted Ollama (`ollama`)
 
-`OllamaProvider` sends tool-calling chat requests (`stream: false`, `AGENT_TOOLS` mapped to JSON Schema) to `<baseUrl>/api/chat`, keeping source code and test failures completely on-premise.
+`OllamaProvider` sends tool-calling chat requests (`stream: false`, `AGENT_TOOLS` mapped to JSON Schema) to `<baseUrl>/api/chat`, keeping source code and test failures completely on-premise. See [`OLLAMA_QUICKSTART.md`](OLLAMA_QUICKSTART.md) for a shareable zero-egress setup guide, model size recommendations (`7b` / `14b` / `32b`), and local benchmarking.
 
 ```bash
 ollama pull qwen2.5-coder:14b
@@ -67,6 +68,28 @@ node dist/bin/heimdall.js ./my-repo \
 
 ---
 
+## 4. OpenRouter (`openrouter`)
+
+`OpenRouterProvider` (`src/llm/openrouter-provider.ts`) sends OpenAI-compatible tool-calling chat completion requests (`POST <baseUrl>/chat/completions`) so teams can route repairs to any tool-capable model hosted on [OpenRouter](https://openrouter.ai/).
+
+```bash
+export HEIMDALL_PROVIDER=openrouter
+export OPENROUTER_API_KEY=sk-or-v1-your_openrouter_key
+
+node dist/bin/heimdall.js ./my-repo \
+  --cmd "npm test" \
+  --provider openrouter \
+  --model anthropic/claude-sonnet-4
+```
+
+Optional CLI flags and environment variables:
+- `--openrouter-url <url>` (`OPENROUTER_BASE_URL`, defaults to `https://openrouter.ai/api/v1`): enforces `https:` (plain `http:` permitted only for loopback `127.0.0.1`/`localhost`/`::1` in tests) with zero embedded credentials.
+- `--openrouter-site-url <url>` (`OPENROUTER_SITE_URL`): optional `HTTP-Referer` attribution header (`http:`/`https:` without credentials or CR/LF).
+- `--openrouter-app-name <name>` (`OPENROUTER_APP_NAME`, defaults to `Heimdall`): optional `X-Title` header validated against CR/LF injection.
+- `OPENROUTER_API_KEY` is added to `SecretRedactor` and stripped from child test/git environments (`buildIsolatedEnv`, `buildSanitizedGitEnv`). Responses are capped at `4 MiB` and error payloads at `4 KiB`.
+
+---
+
 ## Model & Cost Comparison
 
 | Model / Backend | Tier | Context Window | Input / 1M Tokens | Output & Thought / 1M Tokens | Typical 2-Cycle Repair Cost |
@@ -75,6 +98,7 @@ node dist/bin/heimdall.js ./my-repo \
 | `gemini-3.8-flash` *(Default)* | Balanced | 1,000,000 | $0.15 | $0.60 | ~$0.0004 – $0.0008 |
 | `gemini-4-argon` | Frontier | 2,000,000 | $1.25 | $5.00 | ~$0.0035 – $0.0070 |
 | `ollama` (`qwen2.5-coder:14b`) | Self-Hosted | Model-dependent | $0.00 | $0.00 | $0.00 (local compute) |
+| `openrouter` | Cloud Gateway | Model-dependent | Model-dependent | Model-dependent | Reported via `usage.cost` when returned |
 
 > [!NOTE]
 > `BudgetTracker` enforces `maxTokenBudget` (`1,000..2,000,000`, default `250,000`) across all providers (including Ollama) so runaway loops are bounded regardless of token pricing.

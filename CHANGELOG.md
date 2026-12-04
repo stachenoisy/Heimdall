@@ -4,6 +4,20 @@ All notable changes to `@heimdall/core` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-04
+
+### Added
+
+- **OpenRouter Provider (`src/llm/openrouter-provider.ts`):**
+  - Added `OpenRouterProvider` (`--provider openrouter`, `OPENROUTER_API_KEY`, `--openrouter-url`, `--openrouter-site-url`, `--openrouter-app-name`) targeting OpenAI-compatible `/chat/completions` with `https:` enforcement (loopback HTTP allowed for tests), CR/LF header injection checks, `4 MiB` response caps, retry/backoff, and `SecretRedactor` + subprocess env stripping.
+  - Added `action.yml`, `.env.example`, `heimdall bench`, `heimdall observe`, and `docs/PROVIDERS.md` support for `openrouter`.
+- **Verifiable Evidence Hashes, Touched-File Scope Checks & Stateful Policy Versioning (`src/security/verification.ts`, `src/security/write-scope.ts`):**
+  - Added SHA-256 execution output digests (`initialFailureHash`, `testOutputHash`, `verifyOutputHash`) via `hashExecutionOutput()` to `SafetySummary` and all JSON, Markdown/PR, and HTML reports.
+  - Added per-file `touchedFileChecks` (`Touched Files vs. Write Scope` table) comparing every touched or blocked path against `--write-allow` and `WriteScopeGuard` rules directly inside draft PR bodies and reports.
+  - Added `STATEFUL_POLICY_VERSION` (`1.0.0`) and `computeStatefulRulesetHash()` (`statefulPolicyVersion`, `statefulRulesetHash`, `extraStatefulPatterns`) so escalation decisions can be reproduced later.
+- **Fully Local Ollama Quickstart (`docs/OLLAMA_QUICKSTART.md`):**
+  - Added a standalone quickstart covering zero-egress `--provider ollama` + `--sandbox docker` setups, `7b`/`14b`/`32b` model sizing, local provenance, honest cloud vs. local expectations, and `heimdall bench --provider ollama` instructions.
+
 ## [1.2.0] - 2026-12-03
 
 ### Added

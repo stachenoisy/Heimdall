@@ -60,6 +60,19 @@ function renderSafetySection(report: RepairReport, safety: SafetySummary): strin
       ? `Not rolled back (${report.patches.length} patched file(s) kept)`
       : "No workspace mutations";
 
+  const statefulPolicyDetail = safety.statefulPolicyVersion
+    ? [
+        `\`${escapeTableCell(safety.statefulPathMode)}\` (v${escapeTableCell(safety.statefulPolicyVersion)}`,
+        safety.extraStatefulPatterns && safety.extraStatefulPatterns.length > 0
+          ? `, custom patterns: ${safety.extraStatefulPatterns.length}`
+          : "",
+        safety.statefulRulesetHash
+          ? `, ruleset: \`${escapeTableCell(safety.statefulRulesetHash)}\``
+          : "",
+        ")",
+      ].join("")
+    : `\`${escapeTableCell(safety.statefulPathMode)}\``;
+
   const lines: string[] = [
     "## Safety & Verification Evidence",
     "",
@@ -69,11 +82,35 @@ function renderSafetySection(report: RepairReport, safety: SafetySummary): strin
     `| Test Command | \`${escapeTableCell(safety.testCommand)}\` |`,
     `| Verify Command | \`${escapeTableCell(safety.verifyCommand)}\` (mode: \`${safety.verificationMode}\`, scope: \`${safety.verificationScope}\`) |`,
     `| Verify Gate Result | ${escapeTableCell(verifyGateDetail)} |`,
-    `| Stateful Path Policy | \`${safety.statefulPathMode}\` |`,
+    ...(safety.initialFailureHash
+      ? [`| Initial Failure Hash | \`${escapeTableCell(safety.initialFailureHash)}\` |`]
+      : []),
+    ...(safety.testOutputHash
+      ? [`| Test Output Hash | \`${escapeTableCell(safety.testOutputHash)}\` |`]
+      : []),
+    ...(safety.verifyOutputHash
+      ? [`| Verify Output Hash | \`${escapeTableCell(safety.verifyOutputHash)}\` |`]
+      : []),
+    `| Stateful Path Policy | ${statefulPolicyDetail} |`,
     `| Write Allowlist | ${allowlistDetail} |`,
     `| Touched Files | ${touchedDetail} |`,
     `| Rollback Status | ${escapeTableCell(rollbackDetail)} |`,
   ];
+
+  if (safety.touchedFileChecks && safety.touchedFileChecks.length > 0) {
+    lines.push(
+      "",
+      "### Touched Files vs. Write Scope",
+      "",
+      "| Path | Allowlist Status | Matched Allowlist Rule | Stateful Status | Matched Stateful Rule |",
+      "| --- | --- | --- | --- | --- |",
+    );
+    for (const check of safety.touchedFileChecks) {
+      lines.push(
+        `| \`${escapeTableCell(check.path)}\` | \`${check.allowlistStatus}\` | ${check.matchedAllowlistPattern ? `\`${escapeTableCell(check.matchedAllowlistPattern)}\`` : "-"} | \`${check.statefulStatus}\` | ${check.matchedStatefulPattern ? `\`${escapeTableCell(check.matchedStatefulPattern)}\`` : "-"} |`,
+      );
+    }
+  }
 
   if (safety.warnings.length > 0) {
     lines.push("", "### Safety Warnings", "");

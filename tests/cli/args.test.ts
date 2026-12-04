@@ -356,4 +356,27 @@ describe("ANSI and CliRenderer", () => {
     expect(parsed.runId).toBe("run-1");
     expect(parsed.outcome).toBe("already_passing");
   });
+
+  it("parses openrouter provider flags cleanly", () => {
+    const parsed = parseCliArgs([
+      "--provider",
+      "openrouter",
+      "--model",
+      "anthropic/claude-sonnet-4",
+      "--openrouter-url",
+      "https://openrouter.ai/api/v1",
+      "--openrouter-site-url",
+      "https://heimdall.dev",
+      "--openrouter-app-name",
+      "Heimdall CI",
+    ]);
+
+    expect(parsed.flags).toMatchObject({
+      provider: "openrouter",
+      model: "anthropic/claude-sonnet-4",
+      openRouterBaseUrl: "https://openrouter.ai/api/v1",
+      openRouterSiteUrl: "https://heimdall.dev",
+      openRouterAppName: "Heimdall CI",
+    });
+  });
 });

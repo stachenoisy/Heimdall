@@ -197,6 +197,12 @@ describe("diagnostic reports", () => {
           truncated: false,
         },
         statefulPathMode: "flag",
+        statefulPolicyVersion: "1.0.0",
+        statefulRulesetHash: `sha256:${"b".repeat(64)}`,
+        extraStatefulPatterns: ["**/queues/**"],
+        initialFailureHash: `sha256:${"c".repeat(64)}`,
+        testOutputHash: `sha256:${"d".repeat(64)}`,
+        verifyOutputHash: `sha256:${"e".repeat(64)}`,
         writeAllowlist: ["src/**", "tests/**"],
         statefulPathHits: [
           {
@@ -207,6 +213,20 @@ describe("diagnostic reports", () => {
           },
         ],
         touchedFiles: ["src/auth.js", "migrations/001_init.sql"],
+        touchedFileChecks: [
+          {
+            path: "src/auth.js",
+            allowlistStatus: "allowed",
+            matchedAllowlistPattern: "src/**",
+            statefulStatus: "clean",
+          },
+          {
+            path: "migrations/001_init.sql",
+            allowlistStatus: "denied",
+            statefulStatus: "flagged",
+            matchedStatefulPattern: "**/migrations/**",
+          },
+        ],
         warnings: [
           {
             code: "stateful_paths_flagged",
@@ -220,6 +240,13 @@ describe("diagnostic reports", () => {
     expect(md).toContain("## Safety & Verification Evidence");
     expect(md).toContain("network isolated");
     expect(md).toContain("`npm test` (mode: `gate`, scope: `broad`)");
+    expect(md).toContain(`\`sha256:${"c".repeat(64)}\``);
+    expect(md).toContain(`\`sha256:${"d".repeat(64)}\``);
+    expect(md).toContain(`\`sha256:${"e".repeat(64)}\``);
+    expect(md).toContain("v1.0.0");
+    expect(md).toContain("custom patterns: 1");
+    expect(md).toContain("### Touched Files vs. Write Scope");
+    expect(md).toContain("| `src/auth.js` | `allowed` | `src/**` | `clean` | - |");
     expect(md).toContain("### Safety Warnings");
     expect(md).toContain("stateful_paths_flagged");
     expect(md).toContain("### Out-of-Repo State Risks");
@@ -229,12 +256,17 @@ describe("diagnostic reports", () => {
 
     const html = generateHtmlReport(report);
     expect(html).toContain("Safety &amp; Verification Evidence");
+    expect(html).toContain("Touched Files vs. Write Scope");
+    expect(html).toContain("Output Hashes");
+    expect(html).toContain(`sha256:${"b".repeat(64)}`);
     expect(html).toContain("Out-of-Repo State Risks");
     expect(html).toContain("Verify Gate Output");
     expect(html).toContain("stateful_paths_flagged");
 
     const json = JSON.parse(generateJsonReport(report));
     expect(json.safety.verifyCommand).toBe("npm test");
+    expect(json.safety.statefulPolicyVersion).toBe("1.0.0");
+    expect(json.safety.touchedFileChecks).toHaveLength(2);
     expect(json.safety.statefulPathHits).toHaveLength(1);
   });
 });

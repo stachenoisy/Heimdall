@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { SecurityViolationError } from "../../src/errors.js";
 import {
   compileGlob,
+  computeStatefulRulesetHash,
   DEFAULT_STATEFUL_PATH_PATTERNS,
+  STATEFUL_POLICY_VERSION,
   StatefulPathBlockedError,
   WriteScopeGuard,
 } from "../../src/security/write-scope.js";
@@ -103,5 +105,50 @@ describe("WriteScopeGuard", () => {
 
     // Even inside src/, a stateful file is still blocked unless ignored.
     expect(() => guard.assertWritable("src/migrations/001.ts")).toThrow(StatefulPathBlockedError);
+  });
+
+  it("exposes STATEFUL_POLICY_VERSION, deterministic rulesetHash, matchAllowlist, and checkPath", () => {
+    expect(STATEFUL_POLICY_VERSION).toBe("1.0.0");
+
+    const guardA = new WriteScopeGuard({
+      writeAllowlist: ["src/**", "tests/**"],
+      statefulPathPatterns: ["**/queues/**"],
+    });
+    const guardB = new WriteScopeGuard({
+      writeAllowlist: ["src/**", "tests/**"],
+      statefulPathPatterns: ["**/queues/**"],
+    });
+    const guardDiffIgnore = new WriteScopeGuard({
+      statefulPathPatterns: ["**/queues/**"],
+      statefulPathIgnore: ["src/infra/**"],
+    });
+
+    expect(guardA.getScope().policyVersion).toBe(STATEFUL_POLICY_VERSION);
+    expect(guardA.getScope().rulesetHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(guardA.getScope().rulesetHash).toBe(guardB.getScope().rulesetHash);
+    expect(guardA.getScope().rulesetHash).not.toBe(guardDiffIgnore.getScope().rulesetHash);
+
+    const directHash = computeStatefulRulesetHash({
+      policyVersion: STATEFUL_POLICY_VERSION,
+      mode: "block",
+      statefulPatterns: guardA.getScope().statefulPatterns,
+      ignorePatterns: [],
+    });
+    expect(directHash).toBe(guardA.getScope().rulesetHash);
+
+    expect(guardA.matchAllowlist("src/auth/token.ts")).toBe("src/**");
+    expect(guardA.matchAllowlist("scripts/deploy.sh")).toBeUndefined();
+
+    expect(guardA.checkPath("src/auth/token.ts")).toEqual({
+      allowlistStatus: "allowed",
+      matchedAllowlistPattern: "src/**",
+    });
+    expect(guardA.checkPath("migrations/001.sql")).toEqual({
+      allowlistStatus: "denied",
+      statefulPattern: "**/migrations/**",
+    });
+    expect(guardDiffIgnore.checkPath("src/infra/logger.ts")).toEqual({
+      allowlistStatus: "unrestricted",
+    });
   });
 });

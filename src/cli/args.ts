@@ -52,7 +52,7 @@ export interface ParsedCliArgs {
   readonly bench: BenchCliOptions;
 }
 
-export const HELP_TEXT = `Heimdall v1.1 - Autonomous Self-Healing Code Repair Engine
+export const HELP_TEXT = `Heimdall v1.3 - Autonomous Self-Healing Code Repair Engine
 
 Usage:
   heimdall [repair] [target] [options]
@@ -75,12 +75,15 @@ Repair Options:
       --stateful-mode <mode>    Migrations/infra/CI/queue paths: "block", "flag", or "off" (default: "block")
       --stateful-path <glob>    Extra stateful glob added to the built-in list (repeatable)
       --stateful-ignore <glob>  Exempt a glob from stateful classification (repeatable)
-      --provider <name>         LLM provider: "gemini", "vertex", or "ollama" (default: "gemini")
-  -m, --model <name>            Model ID (default: "gemini-3.8-flash" or "qwen2.5-coder:14b")
-      --api-key <key>           Gemini API key (prefer GEMINI_API_KEY env var)
+      --provider <name>         LLM provider: "gemini", "vertex", "ollama", or "openrouter" (default: "gemini")
+  -m, --model <name>            Model ID (default: "gemini-3.8-flash", "qwen2.5-coder:14b", or "anthropic/claude-sonnet-4")
+      --api-key <key>           API key for Gemini or OpenRouter (prefer GEMINI_API_KEY / OPENROUTER_API_KEY)
       --vertex-project <id>     Google Cloud project ID for Vertex AI
       --vertex-location <loc>   Google Cloud region for Vertex AI (default: "us-central1")
       --ollama-url <url>        Ollama base URL (default: "http://127.0.0.1:11434")
+      --openrouter-url <url>    OpenRouter API base URL (default: "https://openrouter.ai/api/v1")
+      --openrouter-site-url <u> Optional HTTP-Referer URL sent to OpenRouter
+      --openrouter-app-name <n> Optional X-Title header sent to OpenRouter (default: "Heimdall")
   -i, --max-iterations <n>      Max ReAct repair cycles, 1..25 (default: 8)
       --max-tokens <n>          Token budget ceiling, 1000..2000000 (default: 250000)
       --timeout <ms>            Command timeout in ms, 1000..300000 (default: 60000)
@@ -121,7 +124,7 @@ Observe Options:
 Bench Options:
       --models <list>           Comma-separated model IDs to evaluate
       --cases <list>            Comma-separated benchmark case IDs to run
-      --provider <name>         LLM provider: "gemini", "vertex", or "ollama"
+      --provider <name>         LLM provider: "gemini", "vertex", "ollama", or "openrouter"
       --mock                    Run offline deterministic mock provider (0 API calls)
       --out-md <path>           Write Markdown benchmark scorecard
       --out-json <path>         Write JSON benchmark summary
@@ -219,11 +222,11 @@ function parseProviderFlag(raw: string | undefined): ProviderName | undefined {
   if (raw === undefined) {
     return undefined;
   }
-  if (raw === "gemini" || raw === "vertex" || raw === "ollama") {
+  if (raw === "gemini" || raw === "vertex" || raw === "ollama" || raw === "openrouter") {
     return raw;
   }
   throw new ConfigError(
-    `Flag --provider must be "gemini", "vertex", or "ollama", received "${raw}".`,
+    `Flag --provider must be "gemini", "vertex", "ollama", or "openrouter", received "${raw}".`,
   );
 }
 
@@ -445,6 +448,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     "vertex-project": { type: "string" },
     "vertex-location": { type: "string" },
     "ollama-url": { type: "string" },
+    "openrouter-url": { type: "string" },
+    "openrouter-site-url": { type: "string" },
+    "openrouter-app-name": { type: "string" },
     "max-iterations": { type: "string", short: "i" },
     "max-tokens": { type: "string" },
     timeout: { type: "string" },
@@ -487,6 +493,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     vertexProject: values["vertex-project"] as string | undefined,
     vertexLocation: values["vertex-location"] as string | undefined,
     ollamaBaseUrl: values["ollama-url"] as string | undefined,
+    openRouterBaseUrl: values["openrouter-url"] as string | undefined,
+    openRouterSiteUrl: values["openrouter-site-url"] as string | undefined,
+    openRouterAppName: values["openrouter-app-name"] as string | undefined,
     maxIterations: parseStrictIntFlag(
       values["max-iterations"] as string | undefined,
       "--max-iterations",

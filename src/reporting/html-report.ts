@@ -360,6 +360,59 @@ function renderSafetyHtmlSection(report: RepairReport, safety: SafetySummary): s
       `
       : "";
 
+  const touchedChecksHtml =
+    safety.touchedFileChecks && safety.touchedFileChecks.length > 0
+      ? `
+        <h3 style="margin-top: 1rem;">Touched Files vs. Write Scope</h3>
+        <div tabindex="0" role="region" aria-label="Touched Files vs. Write Scope" class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Path</th>
+                <th>Allowlist Status</th>
+                <th>Matched Allowlist Rule</th>
+                <th>Stateful Status</th>
+                <th>Matched Stateful Rule</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${safety.touchedFileChecks
+                .map(
+                  (check) => `
+                <tr>
+                  <td data-label="Path"><code>${escapeHtml(check.path)}</code></td>
+                  <td data-label="Allowlist Status"><code>${escapeHtml(check.allowlistStatus)}</code></td>
+                  <td data-label="Matched Allowlist Rule">${check.matchedAllowlistPattern ? `<code>${escapeHtml(check.matchedAllowlistPattern)}</code>` : "-"}</td>
+                  <td data-label="Stateful Status"><code>${escapeHtml(check.statefulStatus)}</code></td>
+                  <td data-label="Matched Stateful Rule">${check.matchedStatefulPattern ? `<code>${escapeHtml(check.matchedStatefulPattern)}</code>` : "-"}</td>
+                </tr>`,
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `
+      : "";
+
+  const policyMetaParts = [
+    safety.statefulPathMode,
+    safety.statefulPolicyVersion ? `v${safety.statefulPolicyVersion}` : "",
+    safety.extraStatefulPatterns && safety.extraStatefulPatterns.length > 0
+      ? `+${safety.extraStatefulPatterns.length} custom`
+      : "",
+  ].filter(Boolean);
+
+  const hashMetaEntries: string[] = [];
+  if (safety.initialFailureHash) {
+    hashMetaEntries.push(`initial: <code>${escapeHtml(safety.initialFailureHash)}</code>`);
+  }
+  if (safety.testOutputHash) {
+    hashMetaEntries.push(`test: <code>${escapeHtml(safety.testOutputHash)}</code>`);
+  }
+  if (safety.verifyOutputHash) {
+    hashMetaEntries.push(`verify: <code>${escapeHtml(safety.verifyOutputHash)}</code>`);
+  }
+
   return `
     <section>
       <h2>Safety &amp; Verification Evidence</h2>
@@ -378,7 +431,7 @@ function renderSafetyHtmlSection(report: RepairReport, safety: SafetySummary): s
         </div>
         <div class="meta-card">
           <div class="meta-label">Stateful Path Policy</div>
-          <div class="meta-value"><code>${escapeHtml(safety.statefulPathMode)}</code></div>
+          <div class="meta-value"><code>${escapeHtml(policyMetaParts.join(" "))}</code>${safety.statefulRulesetHash ? `<br><span class="muted"><code>${escapeHtml(safety.statefulRulesetHash)}</code></span>` : ""}</div>
         </div>
         <div class="meta-card">
           <div class="meta-label">Write Allowlist</div>
@@ -388,8 +441,17 @@ function renderSafetyHtmlSection(report: RepairReport, safety: SafetySummary): s
           <div class="meta-label">Touched Files &amp; Rollback</div>
           <div class="meta-value"><code>${escapeHtml(touchedText)}</code> (${escapeHtml(rollbackText)})</div>
         </div>
+        ${
+          hashMetaEntries.length > 0
+            ? `<div class="meta-card">
+          <div class="meta-label">Output Hashes</div>
+          <div class="meta-value">${hashMetaEntries.join("<br>")}</div>
+        </div>`
+            : ""
+        }
       </div>
       ${warningsHtml}
+      ${touchedChecksHtml}
       ${statefulHitsHtml}
     </section>
   `;

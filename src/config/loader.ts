@@ -16,7 +16,7 @@ import type {
   VerificationMode,
   WriteScopeOptions,
 } from "../types.js";
-import { DEFAULT_GEMINI_MODEL, DEFAULT_OLLAMA_MODEL } from "./models.js";
+import { DEFAULT_GEMINI_MODEL, DEFAULT_OLLAMA_MODEL, DEFAULT_OPENROUTER_MODEL } from "./models.js";
 
 export interface CliConfigFlags {
   readonly targetDir?: string;
@@ -33,6 +33,9 @@ export interface CliConfigFlags {
   readonly vertexProject?: string;
   readonly vertexLocation?: string;
   readonly ollamaBaseUrl?: string;
+  readonly openRouterBaseUrl?: string;
+  readonly openRouterSiteUrl?: string;
+  readonly openRouterAppName?: string;
   readonly maxIterations?: number;
   readonly maxTokenBudget?: number;
   readonly commandTimeoutMs?: number;
@@ -67,6 +70,7 @@ const GITHUB_REPO_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const GIT_BRANCH_REGEX = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
 const MAX_RC_FILE_BYTES = 65_536;
 const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
+const DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1";
 const DEFAULT_VERTEX_LOCATION = "us-central1";
 
 const noNullBytes = (label: string) =>
@@ -167,7 +171,7 @@ const RcFileSchema = z
     statefulPathMode: StatefulPathModeSchema.optional(),
     statefulPathPatterns: GlobListSchema("statefulPathPatterns").optional(),
     statefulPathIgnore: GlobListSchema("statefulPathIgnore").optional(),
-    provider: z.enum(["gemini", "vertex", "ollama"]).optional(),
+    provider: z.enum(["gemini", "vertex", "ollama", "openrouter"]).optional(),
     model: z.string().trim().min(1).optional(),
     vertexProject: z
       .string()
@@ -181,6 +185,16 @@ const RcFileSchema = z
       .regex(VERTEX_LOCATION_REGEX, "Invalid Vertex AI location.")
       .optional(),
     ollamaBaseUrl: HttpUrlSchema("ollamaBaseUrl", "always").optional(),
+    openRouterBaseUrl: HttpUrlSchema("openRouterBaseUrl", "loopback").optional(),
+    openRouterSiteUrl: HttpUrlSchema("openRouterSiteUrl", "always").optional(),
+    openRouterAppName: noNullBytes("openRouterAppName")
+      .trim()
+      .min(1)
+      .max(128)
+      .refine((val) => !/[\r\n]/.test(val), {
+        message: "openRouterAppName must not contain CR or LF characters.",
+      })
+      .optional(),
     maxIterations: z.number().int().min(1).max(25).optional(),
     maxTokenBudget: z.number().int().min(1000).max(2_000_000).optional(),
     commandTimeoutMs: z.number().int().min(1000).max(300_000).optional(),
@@ -212,7 +226,7 @@ const MergedConfigSchema = z
         statefulPathIgnore: GlobListSchema("statefulPathIgnore").optional(),
       })
       .strict(),
-    provider: z.enum(["gemini", "vertex", "ollama"]),
+    provider: z.enum(["gemini", "vertex", "ollama", "openrouter"]),
     model: z.string().trim().min(1),
     apiKey: z.string().trim(),
     vertexProject: z
@@ -227,6 +241,16 @@ const MergedConfigSchema = z
       .regex(VERTEX_LOCATION_REGEX, "Invalid Vertex AI location.")
       .optional(),
     ollamaBaseUrl: HttpUrlSchema("ollamaBaseUrl", "always").optional(),
+    openRouterBaseUrl: HttpUrlSchema("openRouterBaseUrl", "loopback").optional(),
+    openRouterSiteUrl: HttpUrlSchema("openRouterSiteUrl", "always").optional(),
+    openRouterAppName: noNullBytes("openRouterAppName")
+      .trim()
+      .min(1)
+      .max(128)
+      .refine((val) => !/[\r\n]/.test(val), {
+        message: "openRouterAppName must not contain CR or LF characters.",
+      })
+      .optional(),
     maxIterations: z.number().int().min(1).max(25),
     maxTokenBudget: z.number().int().min(1000).max(2_000_000),
     commandTimeoutMs: z.number().int().min(1000).max(300_000),
@@ -263,6 +287,14 @@ const MergedConfigSchema = z
         code: "custom",
         path: ["apiKey"],
         message: "Gemini API key is required when provider is 'gemini'.",
+      });
+    }
+    if (data.provider === "openrouter" && data.apiKey.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["apiKey"],
+        message:
+          "OpenRouter API key (OPENROUTER_API_KEY or --api-key) is required when provider is 'openrouter'.",
       });
     }
     if (data.provider === "vertex" && !data.vertexProject) {
@@ -472,7 +504,14 @@ export async function loadConfig(
 
   const providerCandidate = cliFlags.provider ?? envProvider ?? rcConfig.provider ?? "gemini";
   const defaultModelForProvider =
-    providerCandidate === "ollama" ? DEFAULT_OLLAMA_MODEL : DEFAULT_GEMINI_MODEL;
+    providerCandidate === "ollama"
+      ? DEFAULT_OLLAMA_MODEL
+      : providerCandidate === "openrouter"
+        ? DEFAULT_OPENROUTER_MODEL
+        : DEFAULT_GEMINI_MODEL;
+
+  const resolvedEnvApiKey =
+    providerCandidate === "openrouter" ? nonEmpty(env.OPENROUTER_API_KEY) : envApiKey;
 
   const rawTargetDir =
     nonEmpty(cliFlags.targetDir) ?? nonEmpty(env.TARGET_DIR) ?? rcConfig.targetDir ?? ".";
@@ -538,7 +577,7 @@ export async function loadConfig(
     writeScope,
     provider: providerCandidate,
     model: nonEmpty(cliFlags.model) ?? envModel ?? rcConfig.model ?? defaultModelForProvider,
-    apiKey: nonEmpty(cliFlags.apiKey) ?? envApiKey ?? "",
+    apiKey: nonEmpty(cliFlags.apiKey) ?? resolvedEnvApiKey ?? "",
     vertexProject:
       nonEmpty(cliFlags.vertexProject) ??
       nonEmpty(env.GOOGLE_CLOUD_PROJECT) ??
@@ -553,6 +592,19 @@ export async function loadConfig(
       nonEmpty(env.OLLAMA_BASE_URL) ??
       rcConfig.ollamaBaseUrl ??
       (providerCandidate === "ollama" ? DEFAULT_OLLAMA_URL : undefined),
+    openRouterBaseUrl:
+      nonEmpty(cliFlags.openRouterBaseUrl) ??
+      nonEmpty(env.OPENROUTER_BASE_URL) ??
+      rcConfig.openRouterBaseUrl ??
+      (providerCandidate === "openrouter" ? DEFAULT_OPENROUTER_URL : undefined),
+    openRouterSiteUrl:
+      nonEmpty(cliFlags.openRouterSiteUrl) ??
+      nonEmpty(env.OPENROUTER_SITE_URL) ??
+      rcConfig.openRouterSiteUrl,
+    openRouterAppName:
+      nonEmpty(cliFlags.openRouterAppName) ??
+      nonEmpty(env.OPENROUTER_APP_NAME) ??
+      rcConfig.openRouterAppName,
     maxIterations:
       cliFlags.maxIterations ??
       parseStrictIntEnv(env.MAX_ITERATIONS, "MAX_ITERATIONS") ??

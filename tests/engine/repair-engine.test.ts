@@ -966,4 +966,138 @@ describe("RepairEngine", () => {
     expect(report.securityEvents[0]?.rule).toBe("write_allowlist_denied");
     expect(await readFile(path.join(dir, "scripts/deploy.js"), "utf8")).toContain("dev");
   });
+
+  it("populates SHA-256 output hashes, stateful policy metadata, and touchedFileChecks on resolved and escalated runs", async () => {
+    const dir = await makeTempWorkspace({
+      "src/sum.js": "export const sum = (a, b) => a - b;\n",
+      "src/sum.test.js":
+        "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { sum } from './sum.js';\ntest('adds', () => assert.equal(sum(2, 3), 5));\n",
+    });
+
+    const resolvedEngine = new RepairEngine(
+      makeConfig(dir, {
+        sandbox: "local",
+        writeScope: {
+          writeAllowlist: ["src/**"],
+          statefulPathPatterns: ["**/custom-state/**"],
+        },
+      }),
+      {
+        provider: {
+          name: "sum-fixer",
+          async generateTurn(): Promise<LlmTurnOutput> {
+            return {
+              toolCalls: [
+                {
+                  id: "c1",
+                  name: "edit_file",
+                  args: { path: "src/sum.js", search: "a - b", replace: "a + b" },
+                },
+              ],
+              rawAssistantMessage: { role: "model", parts: [] },
+              usage: {
+                promptTokens: 50,
+                candidateTokens: 15,
+                thoughtTokens: 0,
+                totalTokens: 65,
+                estimatedCostUsd: 0.0001,
+              },
+            };
+          },
+        },
+      },
+    );
+
+    const resolvedReport = await resolvedEngine.run();
+    expect(resolvedReport.outcome).toBe("resolved");
+    expect(resolvedReport.safety?.initialFailureHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(resolvedReport.safety?.testOutputHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(resolvedReport.safety?.verifyOutputHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(resolvedReport.safety?.statefulPolicyVersion).toBe("1.0.0");
+    expect(resolvedReport.safety?.statefulRulesetHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(resolvedReport.safety?.extraStatefulPatterns).toEqual(["**/custom-state/**"]);
+    expect(resolvedReport.safety?.touchedFileChecks).toEqual([
+      {
+        path: "src/sum.js",
+        allowlistStatus: "allowed",
+        matchedAllowlistPattern: "src/**",
+        statefulStatus: "clean",
+      },
+    ]);
+
+    // Escalated run also records blocked file in touchedFileChecks
+    const escDir = await makeTempWorkspace({
+      "src/app.js": "export const v = 1;\n",
+      "src/migrations/001.sql": "CREATE TABLE t (id INT);\n",
+    });
+    const failingRunner: CommandRunner = {
+      mode: "docker",
+      async run(): Promise<ExecutionResult> {
+        return {
+          success: false,
+          exitCode: 1,
+          stdout: "",
+          stderr: "missing column",
+          durationMs: 5,
+          timedOut: false,
+          truncated: false,
+        };
+      },
+    };
+    const escEngine = new RepairEngine(
+      makeConfig(escDir, {
+        sandbox: "docker",
+        writeScope: { writeAllowlist: ["src/**"] },
+      }),
+      {
+        provider: {
+          name: "esc-probe",
+          async generateTurn(): Promise<LlmTurnOutput> {
+            return {
+              toolCalls: [
+                {
+                  id: "e1",
+                  name: "edit_file",
+                  args: { path: "src/app.js", search: "v = 1", replace: "v = 2" },
+                },
+                {
+                  id: "e2",
+                  name: "edit_file",
+                  args: { path: "src/migrations/001.sql", search: "INT", replace: "TEXT" },
+                },
+              ],
+              rawAssistantMessage: { role: "model", parts: [] },
+              usage: {
+                promptTokens: 50,
+                candidateTokens: 15,
+                thoughtTokens: 0,
+                totalTokens: 65,
+                estimatedCostUsd: 0.0001,
+              },
+            };
+          },
+        },
+        runner: failingRunner,
+      },
+    );
+
+    const escReport = await escEngine.run();
+    expect(escReport.outcome).toBe("escalated");
+    expect(escReport.safety?.initialFailureHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(escReport.safety?.touchedFileChecks).toEqual([
+      {
+        path: "src/app.js",
+        allowlistStatus: "allowed",
+        matchedAllowlistPattern: "src/**",
+        statefulStatus: "clean",
+      },
+      {
+        path: "src/migrations/001.sql",
+        allowlistStatus: "allowed",
+        matchedAllowlistPattern: "src/**",
+        statefulStatus: "blocked",
+        matchedStatefulPattern: "**/migrations/**",
+      },
+    ]);
+  });
 });

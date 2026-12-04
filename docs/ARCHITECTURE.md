@@ -9,8 +9,8 @@ Heimdall (`@heimdall/core`) is a modular TypeScript repair platform built around
    - `loader.ts` merges `.heimdallrc.json`, environment variables, and CLI flags using strict Zod v4 schemas (`ConfigError` on `NaN`, `Infinity`, out-of-range limits, or invalid fields). To prevent untrusted target repositories from overriding `testCommand`, `SecurityPolicy` limits, or report paths, `.heimdallrc.json` inside `targetDir` is never auto-loaded unless explicitly passed via `--config`; `cwd/.heimdallrc.json` is auto-discovered only when `realpath(cwd)` sits strictly outside `realpath(targetDir)`, and config reads reject symlinks, non-regular files, and files over 64 KiB.
 2. **Security, Write Scope & Verification (`src/security/`):**
    - `policy.ts` defines `DEFAULT_SECURITY_POLICY`, `createSecurityPolicy`, and `assertPathAllowed` for denied directories and sensitive file patterns.
-   - `write-scope.ts` (`WriteScopeGuard`, `DEFAULT_STATEFUL_PATH_PATTERNS`, `StatefulPathBlockedError`) enforces optional per-repo `writeAllowlist` globs and classifies out-of-repo stateful paths (migrations, SQL/Prisma schemas, IaC, containers/k8s, CI pipelines, queues, production configs). Default `block` mode refuses the write and triggers escalation + rollback; `flag` mode allows it with structured PR/report warnings.
-   - `verification.ts` (`isNarrowVerificationCommand`, `buildSafetySummary`) detects narrow single-test/filtered verification commands and constructs the `SafetySummary` evidence attached to every `RepairReport` and GitHub PR body.
+   - `write-scope.ts` (`WriteScopeGuard`, `DEFAULT_STATEFUL_PATH_PATTERNS`, `STATEFUL_POLICY_VERSION`, `computeStatefulRulesetHash`, `StatefulPathBlockedError`) enforces optional per-repo `writeAllowlist` globs and classifies out-of-repo stateful paths (migrations, SQL/Prisma schemas, IaC, containers/k8s, CI pipelines, queues, production configs). Default `block` mode refuses the write and triggers escalation + rollback; `flag` mode allows it with structured PR/report warnings, and every report records `statefulPolicyVersion` and `statefulRulesetHash`.
+   - `verification.ts` (`isNarrowVerificationCommand`, `hashExecutionOutput`, `buildSafetySummary`) detects narrow single-test/filtered verification commands, computes SHA-256 digests of execution outputs, and constructs the `SafetySummary` evidence (including `Touched Files vs. Write Scope` checks) attached to every `RepairReport` and GitHub PR body.
    - `redactor.ts` provides linear-time (`ReDoS`-safe) secret scrubbing for API keys, bearer/basic credentials, authenticated URLs, and PEM private key blocks across prompts, logs, errors, PR bodies, MCP responses, and reports.
 3. **Sandbox & Transaction Layer (`src/sandbox/`):**
    - `path-guard.ts` anchors `targetDir` with `fs.realpath` and walks path segments with `lstat` to block traversal, outside-root symlinks, write symlinks/hardlinks, NTFS ADS, and Windows reserved device names.
@@ -25,7 +25,8 @@ Heimdall (`@heimdall/core`) is a modular TypeScript repair platform built around
    - `gemini-provider.ts` wraps `@google/genai` for the Gemini Developer API, preserving thought signatures across turns and applying bounded retry/backoff on transient `429`/`5xx` errors.
    - `vertex-provider.ts` (`VertexProvider`) wraps `@google/genai` in `vertexai: true` mode and delegates to `GeminiProvider`.
    - `ollama-provider.ts` (`OllamaProvider`) connects to `/api/chat` with `http:`/`https:` URL validation, `4 MiB` response caps, `AbortSignal` propagation, and tool-call translation.
-   - `factory.ts` maintains the provider registry (`gemini`, `vertex`, `ollama`) with `registerProvider`, `listProviders`, and `createProvider`.
+   - `openrouter-provider.ts` (`OpenRouterProvider`) connects to OpenAI-compatible `/chat/completions` with `https:` enforcement, header CR/LF validation, `4 MiB` response caps, retry/backoff, and API key redaction.
+   - `factory.ts` maintains the provider registry (`gemini`, `vertex`, `ollama`, `openrouter`) with `registerProvider`, `listProviders`, and `createProvider`.
    - `budget.ts` (`BudgetTracker`), `context.ts`, and `repair-engine.ts` (`RepairEngine`) orchestrate the baseline check, ReAct cycles, verification runs, and `try/finally` rollback.
 6. **VCS & GitHub PR Automation (`src/vcs/`, `action.yml`):**
    - `git.ts` (`GitRepository`) executes `git` via `execFile` (`shell: false`), sanitized environment, strict branch/remote regex checks, and `--` path separators.
@@ -154,6 +155,7 @@ src/
 │   ├── factory.ts            # Provider registry (createProvider, registerProvider)
 │   ├── gemini-provider.ts    # @google/genai wrapper with backoff & thought signatures
 │   ├── ollama-provider.ts    # Ollama /api/chat provider with URL & body caps
+│   ├── openrouter-provider.ts # OpenRouter /chat/completions provider with HTTPS & header guards
 │   ├── provider.ts           # Pluggable LlmProvider interface
 │   └── vertex-provider.ts    # Google Cloud Vertex AI provider (@google/genai)
 ├── mcp/

@@ -56,6 +56,14 @@ function sanitizeSafetySummary(safety: SafetySummary): SafetySummary {
       path: redactSecrets(hit.path),
     })),
     touchedFiles: safety.touchedFiles.map((file) => redactSecrets(file)),
+    ...(safety.touchedFileChecks
+      ? {
+          touchedFileChecks: safety.touchedFileChecks.map((check) => ({
+            ...check,
+            path: redactSecrets(check.path),
+          })),
+        }
+      : {}),
     warnings: safety.warnings.map((warning) => ({
       ...warning,
       message: redactSecrets(warning.message),

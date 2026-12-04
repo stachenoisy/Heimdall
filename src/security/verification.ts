@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   ExecutionResult,
   SafetySummary,
@@ -5,8 +6,20 @@ import type {
   SandboxMode,
   StatefulPathHit,
   StatefulPathMode,
+  TouchedFileCheck,
   VerificationMode,
 } from "../types.js";
+
+export function hashExecutionOutput(result: ExecutionResult): string {
+  const payload = JSON.stringify({
+    exitCode: result.exitCode,
+    timedOut: result.timedOut,
+    truncated: result.truncated,
+    stdout: result.stdout,
+    stderr: result.stderr,
+  });
+  return `sha256:${createHash("sha256").update(payload, "utf8").digest("hex")}`;
+}
 
 /**
  * Heuristics that suggest a command only exercises a single test file or a
@@ -42,10 +55,16 @@ export interface SafetySummaryInput {
   readonly verifyCommandExplicit: boolean;
   readonly verificationMode: VerificationMode;
   readonly verifyGate?: ExecutionResult;
+  readonly initialFailure?: ExecutionResult;
+  readonly finalTestRun?: ExecutionResult;
   readonly statefulPathMode: StatefulPathMode;
+  readonly statefulPolicyVersion?: string;
+  readonly statefulRulesetHash?: string;
+  readonly extraStatefulPatterns?: readonly string[];
   readonly writeAllowlist: readonly string[] | null;
   readonly statefulPathHits: readonly StatefulPathHit[];
   readonly touchedFiles: readonly string[];
+  readonly touchedFileChecks?: readonly TouchedFileCheck[];
   readonly resolvedWithFailingVerify: boolean;
 }
 
@@ -101,10 +120,27 @@ export function buildSafetySummary(input: SafetySummaryInput): SafetySummary {
     verificationMode: input.verificationMode,
     verificationScope: narrow ? "narrow" : "broad",
     ...(input.verifyGate ? { verifyGate: input.verifyGate } : {}),
+    ...(input.initialFailure
+      ? { initialFailureHash: hashExecutionOutput(input.initialFailure) }
+      : {}),
+    ...(input.finalTestRun ? { testOutputHash: hashExecutionOutput(input.finalTestRun) } : {}),
+    ...(input.verifyGate ? { verifyOutputHash: hashExecutionOutput(input.verifyGate) } : {}),
     statefulPathMode: input.statefulPathMode,
+    ...(input.statefulPolicyVersion !== undefined
+      ? { statefulPolicyVersion: input.statefulPolicyVersion }
+      : {}),
+    ...(input.statefulRulesetHash !== undefined
+      ? { statefulRulesetHash: input.statefulRulesetHash }
+      : {}),
+    ...(input.extraStatefulPatterns !== undefined
+      ? { extraStatefulPatterns: input.extraStatefulPatterns }
+      : {}),
     writeAllowlist: input.writeAllowlist,
     statefulPathHits: input.statefulPathHits,
     touchedFiles: input.touchedFiles,
+    ...(input.touchedFileChecks !== undefined
+      ? { touchedFileChecks: input.touchedFileChecks }
+      : {}),
     warnings,
   };
 }

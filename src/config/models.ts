@@ -15,6 +15,7 @@ export interface GeminiModelSpec {
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 export const DEFAULT_OLLAMA_MODEL = "qwen2.5-coder:14b";
+export const DEFAULT_OPENROUTER_MODEL = "anthropic/claude-sonnet-4";
 
 export const RECOMMENDED_GEMINI_MODELS = [
   "gemini-3.8-flash",

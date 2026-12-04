@@ -29,6 +29,7 @@ export {
 export {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_OLLAMA_MODEL,
+  DEFAULT_OPENROUTER_MODEL,
   estimateCostUsd,
   type GeminiModelSpec,
   type GeminiModelTier,
@@ -71,6 +72,10 @@ export {
   OllamaProvider,
   type OllamaProviderOptions,
 } from "./llm/ollama-provider.js";
+export {
+  OpenRouterProvider,
+  type OpenRouterProviderOptions,
+} from "./llm/openrouter-provider.js";
 export type {
   LlmProvider,
   LlmTurnInput,
@@ -134,16 +139,19 @@ export {
 export { redactSecrets, SecretRedactor } from "./security/redactor.js";
 export {
   buildSafetySummary,
+  hashExecutionOutput,
   isNarrowVerificationCommand,
   type SafetySummaryInput,
 } from "./security/verification.js";
 export {
   compileGlob,
+  computeStatefulRulesetHash,
   DEFAULT_STATEFUL_PATH_PATTERNS,
   MAX_SCOPE_PATTERN_LENGTH,
   MAX_SCOPE_PATTERNS,
   type ResolvedWriteScope,
   resolveWriteScope,
+  STATEFUL_POLICY_VERSION,
   StatefulPathBlockedError,
   type WriteClassification,
   WriteScopeGuard,
@@ -174,6 +182,7 @@ export type {
   TokenUsage,
   ToolCall,
   ToolExecutionResult,
+  TouchedFileCheck,
   VerificationMode,
   WriteScopeOptions,
 } from "./types.js";

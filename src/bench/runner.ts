@@ -1,7 +1,12 @@
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { DEFAULT_GEMINI_MODEL, DEFAULT_OLLAMA_MODEL, estimateCostUsd } from "../config/models.js";
+import {
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OLLAMA_MODEL,
+  DEFAULT_OPENROUTER_MODEL,
+  estimateCostUsd,
+} from "../config/models.js";
 import { RepairEngine } from "../engine/repair-engine.js";
 import { ConfigError } from "../errors.js";
 import { createProvider } from "../llm/factory.js";
@@ -77,6 +82,9 @@ export interface BenchmarkRunnerOptions {
   readonly vertexProject?: string;
   readonly vertexLocation?: string;
   readonly ollamaBaseUrl?: string;
+  readonly openRouterBaseUrl?: string;
+  readonly openRouterSiteUrl?: string;
+  readonly openRouterAppName?: string;
   readonly maxIterations?: number;
   readonly maxTokenBudget?: number;
   readonly commandTimeoutMs?: number;
@@ -450,7 +458,7 @@ export function createMockBenchmarkProvider(
         thoughtTokens,
         totalTokens: promptTokens + candidateTokens + thoughtTokens,
         estimatedCostUsd:
-          providerName === "ollama"
+          providerName === "ollama" || providerName === "openrouter"
             ? 0
             : estimateCostUsd(model, { promptTokens, candidateTokens, thoughtTokens }),
       };
@@ -511,7 +519,12 @@ export class BenchmarkRunner {
     const cases = await loadBenchmarkCases(casesRoot, this.options.filterCaseIds);
 
     const providerName: ProviderName = this.options.provider ?? "gemini";
-    const defaultModel = providerName === "ollama" ? DEFAULT_OLLAMA_MODEL : DEFAULT_GEMINI_MODEL;
+    const defaultModel =
+      providerName === "ollama"
+        ? DEFAULT_OLLAMA_MODEL
+        : providerName === "openrouter"
+          ? DEFAULT_OPENROUTER_MODEL
+          : DEFAULT_GEMINI_MODEL;
     const rawModels =
       this.options.models && this.options.models.length > 0 ? this.options.models : [defaultModel];
     const models = [...new Set(rawModels.map((m) => m.trim()).filter((m) => m.length > 0))];
@@ -574,6 +587,9 @@ export class BenchmarkRunner {
         vertexProject: this.options.vertexProject,
         vertexLocation: this.options.vertexLocation,
         ollamaBaseUrl: this.options.ollamaBaseUrl,
+        openRouterBaseUrl: this.options.openRouterBaseUrl,
+        openRouterSiteUrl: this.options.openRouterSiteUrl,
+        openRouterAppName: this.options.openRouterAppName,
         maxIterations: this.options.maxIterations ?? benchCase.maxIterations,
         maxTokenBudget: this.options.maxTokenBudget ?? 250_000,
         commandTimeoutMs: this.options.commandTimeoutMs ?? 30_000,

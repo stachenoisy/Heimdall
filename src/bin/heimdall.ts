@@ -24,7 +24,7 @@ import { isNarrowVerificationCommand } from "../security/verification.js";
 import type { ProviderName, RepairOutcome, RepairReport } from "../types.js";
 import { openRepairPullRequest } from "../vcs/github-pr.js";
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 
 function outcomeToExitCode(outcome: RepairOutcome): number {
   switch (outcome) {
@@ -81,11 +81,16 @@ function parseProviderEnv(raw: string | undefined): ProviderName | undefined {
     return undefined;
   }
   const normalized = raw.trim().toLowerCase();
-  if (normalized === "gemini" || normalized === "vertex" || normalized === "ollama") {
+  if (
+    normalized === "gemini" ||
+    normalized === "vertex" ||
+    normalized === "ollama" ||
+    normalized === "openrouter"
+  ) {
     return normalized;
   }
   throw new ConfigError(
-    `Environment variable HEIMDALL_PROVIDER must be "gemini", "vertex", or "ollama".`,
+    `Environment variable HEIMDALL_PROVIDER must be "gemini", "vertex", "ollama", or "openrouter".`,
   );
 }
 
@@ -129,6 +134,9 @@ async function runObserveCommand(parsedArgs: ParsedCliArgs): Promise<number> {
   }
   if (process.env.GOOGLE_API_KEY) {
     extraSecrets.push(process.env.GOOGLE_API_KEY);
+  }
+  if (process.env.OPENROUTER_API_KEY) {
+    extraSecrets.push(process.env.OPENROUTER_API_KEY);
   }
   if (process.env.GITHUB_TOKEN) {
     extraSecrets.push(process.env.GITHUB_TOKEN);
@@ -229,7 +237,10 @@ async function runObserveCommand(parsedArgs: ParsedCliArgs): Promise<number> {
 async function runBenchCommand(parsedArgs: ParsedCliArgs): Promise<number> {
   const provider =
     parsedArgs.bench.provider ?? parseProviderEnv(process.env.HEIMDALL_PROVIDER) ?? "gemini";
-  const apiKey = process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY;
+  const apiKey =
+    provider === "openrouter"
+      ? process.env.OPENROUTER_API_KEY
+      : (process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY);
   const redactor = new SecretRedactor(apiKey ? [apiKey] : []);
 
   const abortController = new AbortController();
@@ -256,6 +267,9 @@ async function runBenchCommand(parsedArgs: ParsedCliArgs): Promise<number> {
       vertexProject: process.env.GOOGLE_CLOUD_PROJECT,
       vertexLocation: process.env.GOOGLE_CLOUD_LOCATION,
       ollamaBaseUrl: process.env.OLLAMA_BASE_URL,
+      openRouterBaseUrl: process.env.OPENROUTER_BASE_URL,
+      openRouterSiteUrl: process.env.OPENROUTER_SITE_URL,
+      openRouterAppName: process.env.OPENROUTER_APP_NAME,
       maxIterations: parsedArgs.bench.maxIterations,
       maxTokenBudget: parsedArgs.bench.maxTokens,
       mock: parsedArgs.bench.mock,
@@ -313,7 +327,12 @@ async function runRepairCommand(parsedArgs: ParsedCliArgs): Promise<number> {
     redactor,
   });
 
-  if (config.provider !== "ollama" && isLegacyGeminiModel(config.model)) {
+  if (
+    (config.provider === "gemini" ||
+      config.provider === "vertex" ||
+      config.provider === undefined) &&
+    isLegacyGeminiModel(config.model)
+  ) {
     renderer.writeWarning(
       `Model "${config.model}" is a legacy Gemini generation. Consider switching to "gemini-3.8-flash", "gemini-3.5-flash-lite", or "gemini-4-argon".`,
     );
@@ -492,6 +511,7 @@ async function main(): Promise<number> {
     [
       process.env.GEMINI_API_KEY,
       process.env.GOOGLE_API_KEY,
+      process.env.OPENROUTER_API_KEY,
       process.env.GITHUB_TOKEN,
       process.env.HEIMDALL_WEBHOOK_SECRET,
     ].filter((val): val is string => typeof val === "string" && val.length > 0),

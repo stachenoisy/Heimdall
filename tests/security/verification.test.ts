@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSafetySummary,
+  hashExecutionOutput,
   isNarrowVerificationCommand,
 } from "../../src/security/verification.js";
 
@@ -83,5 +84,78 @@ describe("buildSafetySummary", () => {
     expect(summary.networkIsolated).toBe(true);
     expect(summary.verificationScope).toBe("broad");
     expect(summary.warnings).toEqual([]);
+  });
+
+  it("computes deterministic execution output hashes and forwards policy provenance + touchedFileChecks", () => {
+    const initialFailure = {
+      success: false,
+      exitCode: 1,
+      stdout: "FAIL",
+      stderr: "expected 1 to equal 2",
+      durationMs: 12,
+      timedOut: false,
+      truncated: false,
+    };
+    const finalTestRun = {
+      success: true,
+      exitCode: 0,
+      stdout: "PASS",
+      stderr: "",
+      durationMs: 18,
+      timedOut: false,
+      truncated: false,
+    };
+    const verifyGate = {
+      success: true,
+      exitCode: 0,
+      stdout: "ALL SUITES PASS",
+      stderr: "",
+      durationMs: 90,
+      timedOut: false,
+      truncated: false,
+    };
+
+    // Changing durationMs alone should not change output hash; changing stdout should.
+    expect(hashExecutionOutput(finalTestRun)).toBe(
+      hashExecutionOutput({ ...finalTestRun, durationMs: 999 }),
+    );
+    expect(hashExecutionOutput(finalTestRun)).not.toBe(
+      hashExecutionOutput({ ...finalTestRun, stdout: "PASS (edited)" }),
+    );
+
+    const summary = buildSafetySummary({
+      sandboxMode: "docker",
+      testCommand: "npx vitest run tests/auth.test.ts",
+      verifyCommand: "npm test",
+      verifyCommandExplicit: true,
+      verificationMode: "gate",
+      verifyGate,
+      initialFailure,
+      finalTestRun,
+      statefulPathMode: "block",
+      statefulPolicyVersion: "1.0.0",
+      statefulRulesetHash: `sha256:${"a".repeat(64)}`,
+      extraStatefulPatterns: ["**/billing/**"],
+      writeAllowlist: ["src/**"],
+      statefulPathHits: [],
+      touchedFiles: ["src/auth.ts"],
+      touchedFileChecks: [
+        {
+          path: "src/auth.ts",
+          allowlistStatus: "allowed",
+          matchedAllowlistPattern: "src/**",
+          statefulStatus: "clean",
+        },
+      ],
+      resolvedWithFailingVerify: false,
+    });
+
+    expect(summary.initialFailureHash).toBe(hashExecutionOutput(initialFailure));
+    expect(summary.testOutputHash).toBe(hashExecutionOutput(finalTestRun));
+    expect(summary.verifyOutputHash).toBe(hashExecutionOutput(verifyGate));
+    expect(summary.statefulPolicyVersion).toBe("1.0.0");
+    expect(summary.statefulRulesetHash).toBe(`sha256:${"a".repeat(64)}`);
+    expect(summary.extraStatefulPatterns).toEqual(["**/billing/**"]);
+    expect(summary.touchedFileChecks).toHaveLength(1);
   });
 });

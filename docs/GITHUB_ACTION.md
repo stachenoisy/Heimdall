@@ -18,12 +18,16 @@ Heimdall v1.1 ships a composite GitHub Action (`action.yml`) and a hardened VCS 
 | `stateful-path-mode` | `block` | How writes to stateful paths (migrations, infra, CI, queues) are handled: `block`, `flag`, or `off`. |
 | `stateful-path-patterns` | `""` | Optional comma-separated extra stateful path globs. |
 | `stateful-path-ignore` | `""` | Optional comma-separated globs exempted from stateful path classification. |
-| `provider` | `gemini` | LLM provider: `gemini`, `vertex`, or `ollama`. |
+| `provider` | `gemini` | LLM provider: `gemini`, `vertex`, `ollama`, or `openrouter`. |
 | `model` | `gemini-3.8-flash` | Model ID to use for repair. |
 | `gemini-api-key` | `""` | Gemini API key (required when `provider: gemini`). |
 | `vertex-project` | `""` | Google Cloud project ID (required when `provider: vertex`). |
 | `vertex-location` | `us-central1` | Google Cloud Vertex AI region. |
 | `ollama-base-url` | `http://127.0.0.1:11434` | Ollama endpoint URL (when `provider: ollama`). |
+| `openrouter-api-key` | `""` | OpenRouter API key (required when `provider: openrouter`). |
+| `openrouter-base-url` | `https://openrouter.ai/api/v1` | OpenRouter API base URL (when `provider: openrouter`). |
+| `openrouter-site-url` | `""` | Optional `HTTP-Referer` URL sent to OpenRouter. |
+| `openrouter-app-name` | `Heimdall` | Optional `X-Title` header sent to OpenRouter. |
 | `max-iterations` | `8` | Maximum ReAct repair cycles (`1..25`). |
 | `max-token-budget` | `250000` | Cumulative token ceiling (`1000..2000000`). |
 | `command-timeout-ms` | `60000` | Subprocess timeout in milliseconds (`1000..300000`). |
@@ -110,7 +114,7 @@ When `--create-pr` (`HEIMDALL_CREATE_PR=true`) is enabled from the CLI or GitHub
 
 1. **Resolution Gate:** `openRepairPullRequest()` (`src/vcs/github-pr.ts`) runs **only** when `report.outcome === "resolved"`, `!config.dryRun`, `!report.rolledBack`, and `report.patches.length > 0`. Dry runs, escalated runs, and failed repairs never push branches or open PRs.
 2. **Branch Creation & Commit:** `GitRepository` (`src/vcs/git.ts`) creates `heimdall/fix-<shortRunId>`, stages only `report.patches.map(p => p.path)` with `git add -- ...`, commits with an RCA title (`fix(heimdall): <summary>`, capped at `72` chars), and pushes to `origin`.
-3. **Pull Request Creation:** `GitHubPrClient` posts to `/repos/<owner>/<repo>/pulls` with the redacted Markdown report (`<= 60,000` chars) and `draft: true` by default (`--pr-draft`). Every PR body includes the **Safety & Verification Evidence** section detailing sandbox mode, exact test and verify commands, verification scope, write allowlist, stateful path flags, touched files, and rollback status.
+3. **Pull Request Creation:** `GitHubPrClient` posts to `/repos/<owner>/<repo>/pulls` with the redacted Markdown report (`<= 60,000` chars) and `draft: true` by default (`--pr-draft`). Every PR body includes the **Safety & Verification Evidence** section detailing sandbox mode, exact test and verify commands, SHA-256 hashes of test/verify outputs, verification scope, a per-file `Touched Files vs. Write Scope` allowlist table, `statefulPolicyVersion` + `statefulRulesetHash`, stateful path flags, and rollback status.
 
 ### CLI Usage for Local PR Creation
 

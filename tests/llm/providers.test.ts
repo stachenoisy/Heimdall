@@ -3,6 +3,7 @@ import { ConfigError, ProviderError } from "../../src/errors.js";
 import { createProvider, listProviders, registerProvider } from "../../src/llm/factory.js";
 import type { GenAiModelsClient } from "../../src/llm/gemini-provider.js";
 import { OllamaProvider } from "../../src/llm/ollama-provider.js";
+import { OpenRouterProvider } from "../../src/llm/openrouter-provider.js";
 import type { LlmProvider } from "../../src/llm/provider.js";
 import { VertexProvider } from "../../src/llm/vertex-provider.js";
 import { createSecurityPolicy } from "../../src/security/policy.js";
@@ -370,6 +371,7 @@ describe("Provider Factory", () => {
     expect(registered).toContain("gemini");
     expect(registered).toContain("vertex");
     expect(registered).toContain("ollama");
+    expect(registered).toContain("openrouter");
 
     const redactor = new SecretRedactor();
 
@@ -387,6 +389,16 @@ describe("Provider Factory", () => {
       redactor,
     );
     expect(ollama.name).toBe("ollama");
+
+    const openrouter = createProvider(
+      makeConfig({
+        provider: "openrouter",
+        apiKey: "sk-or-v1-test-key-1234567890",
+        openRouterBaseUrl: "https://openrouter.ai/api/v1",
+      }),
+      redactor,
+    );
+    expect(openrouter.name).toBe("openrouter");
   });
 
   it("throws ConfigError on unknown provider or missing provider credentials", () => {
@@ -398,6 +410,9 @@ describe("Provider Factory", () => {
     expect(() => createProvider(makeConfig({ provider: "gemini", apiKey: "" }), redactor)).toThrow(
       ConfigError,
     );
+    expect(() =>
+      createProvider(makeConfig({ provider: "openrouter", apiKey: "" }), redactor),
+    ).toThrow(ConfigError);
     expect(() =>
       createProvider(makeConfig({ provider: "vertex", vertexProject: undefined }), redactor),
     ).toThrow(ConfigError);
@@ -418,5 +433,231 @@ describe("Provider Factory", () => {
       new SecretRedactor(),
     );
     expect(created).toBe(mockProvider);
+  });
+});
+
+describe("OpenRouterProvider", () => {
+  it("validates apiKey, HTTPS/loopback baseUrl, siteUrl, and CR/LF header injection", () => {
+    expect(() => new OpenRouterProvider({ apiKey: "   " })).toThrow(ConfigError);
+    expect(
+      () =>
+        new OpenRouterProvider({ apiKey: "sk-or-valid", baseUrl: "http://openrouter.ai/api/v1" }),
+    ).toThrow(ConfigError);
+    expect(
+      () =>
+        new OpenRouterProvider({
+          apiKey: "sk-or-valid",
+          baseUrl: "https://user:pass@openrouter.ai/api/v1",
+        }),
+    ).toThrow(ConfigError);
+    expect(
+      () =>
+        new OpenRouterProvider({
+          apiKey: "sk-or-valid",
+          siteUrl: "ftp://bad.example.com",
+        }),
+    ).toThrow(ConfigError);
+    expect(
+      () =>
+        new OpenRouterProvider({
+          apiKey: "sk-or-valid",
+          appName: "Heimdall\r\nX-Injected: evil",
+        }),
+    ).toThrow(ConfigError);
+
+    const loopback = new OpenRouterProvider({
+      apiKey: "sk-or-valid",
+      baseUrl: "http://127.0.0.1:8080/v1/",
+      siteUrl: "https://heimdall.dev",
+      appName: "Heimdall CI",
+      fetchImpl: vi.fn<typeof fetch>(),
+    });
+    expect(loopback.name).toBe("openrouter");
+  });
+
+  it("maps OpenAI tools, tool_call_id responses, reasoning fallback, usage.cost, and retries 429", async () => {
+    const apiKey = "sk-or-v1-secretTestKeyValue1234567890";
+    let calls = 0;
+    let capturedUrl = "";
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody: Record<string, unknown> = {};
+
+    const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
+      calls += 1;
+      capturedUrl = String(url);
+      capturedHeaders = (init?.headers as Record<string, string>) ?? {};
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+
+      if (calls === 1) {
+        return new Response("rate limited", { status: 429 });
+      }
+
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: null,
+                reasoning: "Calling read_file to inspect auth.ts",
+                tool_calls: [
+                  {
+                    id: "call_or_1",
+                    type: "function",
+                    function: {
+                      name: "read_file",
+                      arguments: '{"path":"src/auth.ts"}',
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          usage: {
+            prompt_tokens: 180,
+            completion_tokens: 45,
+            total_tokens: 225,
+            cost: 0.001234,
+            completion_tokens_details: {
+              reasoning_tokens: 15,
+            },
+          },
+        }),
+        { status: 200 },
+      );
+    });
+
+    const provider = new OpenRouterProvider({
+      apiKey,
+      siteUrl: "https://example.org",
+      appName: "Heimdall",
+      baseDelayMs: 10,
+      maxRetries: 2,
+      fetchImpl: fetchMock,
+    });
+
+    const turn = await provider.generateTurn({
+      model: "anthropic/claude-sonnet-4",
+      systemInstruction: "Be concise.",
+      contents: [
+        { role: "user", parts: [{ text: "Test failed" }] },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "prev_1",
+              type: "function",
+              function: { name: "list_files", arguments: "{}" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          parts: [
+            {
+              functionResponse: {
+                id: "prev_1",
+                name: "list_files",
+                response: { output: "src/auth.ts" },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(calls).toBe(2);
+    expect(capturedUrl).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(capturedHeaders.Authorization).toBe(`Bearer ${apiKey}`);
+    expect(capturedHeaders["HTTP-Referer"]).toBe("https://example.org");
+    expect(capturedHeaders["X-Title"]).toBe("Heimdall");
+
+    const sentMessages = capturedBody.messages as Array<{ role: string; tool_call_id?: string }>;
+    expect(sentMessages.map((m) => m.role)).toEqual(["system", "user", "assistant", "tool"]);
+    expect(sentMessages[3]?.tool_call_id).toBe("prev_1");
+
+    expect(turn.reasoning).toBe("Calling read_file to inspect auth.ts");
+    expect(turn.toolCalls).toEqual([
+      { id: "call_or_1", name: "read_file", args: { path: "src/auth.ts" } },
+    ]);
+    expect(turn.usage).toEqual({
+      promptTokens: 180,
+      candidateTokens: 45,
+      thoughtTokens: 15,
+      totalTokens: 225,
+      estimatedCostUsd: 0.001234,
+    });
+    expect(turn.rawAssistantMessage).toEqual({
+      role: "assistant",
+      content: null,
+      tool_calls: [
+        {
+          id: "call_or_1",
+          type: "function",
+          function: {
+            name: "read_file",
+            arguments: '{"path":"src/auth.ts"}',
+          },
+        },
+      ],
+    });
+  });
+
+  it("does not retry 401, redacts apiKey from errors, enforces 4 MiB cap, and respects AbortSignal", async () => {
+    const apiKey = "sk-or-v1-superSecretKeyShouldNotLeak12345";
+    const fetch401 = vi.fn<typeof fetch>(async () => {
+      return new Response(`Invalid key: ${apiKey}`, { status: 401 });
+    });
+    const provider401 = new OpenRouterProvider({
+      apiKey,
+      baseDelayMs: 10,
+      maxRetries: 2,
+      fetchImpl: fetch401,
+    });
+
+    await expect(
+      provider401.generateTurn({
+        model: "anthropic/claude-sonnet-4",
+        systemInstruction: "sys",
+        contents: [],
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(ProviderError);
+      expect((err as ProviderError).statusCode).toBe(401);
+      expect((err as ProviderError).retryable).toBe(false);
+      expect((err as ProviderError).message).not.toContain(apiKey);
+      return true;
+    });
+    expect(fetch401).toHaveBeenCalledTimes(1);
+
+    // 4 MiB response cap
+    const bigBody = "x".repeat(4 * 1024 * 1024 + 10);
+    const providerCap = new OpenRouterProvider({
+      apiKey,
+      fetchImpl: vi.fn<typeof fetch>(async () => new Response(bigBody, { status: 200 })),
+    });
+    await expect(
+      providerCap.generateTurn({
+        model: "anthropic/claude-sonnet-4",
+        systemInstruction: "sys",
+        contents: [],
+      }),
+    ).rejects.toThrow(/maximum allowed size/i);
+
+    // Pre-aborted signal
+    const controller = new AbortController();
+    controller.abort();
+    const fetchAbort = vi.fn<typeof fetch>();
+    const providerAbort = new OpenRouterProvider({ apiKey, fetchImpl: fetchAbort });
+    await expect(
+      providerAbort.generateTurn({
+        model: "anthropic/claude-sonnet-4",
+        systemInstruction: "sys",
+        contents: [],
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow(/aborted/i);
+    expect(fetchAbort).not.toHaveBeenCalled();
   });
 });

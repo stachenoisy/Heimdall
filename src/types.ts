@@ -1,6 +1,6 @@
 export type SandboxMode = "local" | "docker";
 export type OutputFormat = "pretty" | "json";
-export type ProviderName = "gemini" | "vertex" | "ollama";
+export type ProviderName = "gemini" | "vertex" | "ollama" | "openrouter";
 
 /**
  * How writes to paths that describe state outside the repository (database
@@ -47,6 +47,14 @@ export interface StatefulPathHit {
   readonly cycle: number;
 }
 
+export interface TouchedFileCheck {
+  readonly path: string;
+  readonly allowlistStatus: "allowed" | "unrestricted" | "denied";
+  readonly matchedAllowlistPattern?: string;
+  readonly statefulStatus: "clean" | "flagged" | "blocked";
+  readonly matchedStatefulPattern?: string;
+}
+
 export interface SafetySummary {
   readonly sandboxMode: SandboxMode;
   readonly networkIsolated: boolean;
@@ -55,10 +63,17 @@ export interface SafetySummary {
   readonly verificationMode: VerificationMode;
   readonly verificationScope: "broad" | "narrow";
   readonly verifyGate?: ExecutionResult;
+  readonly initialFailureHash?: string;
+  readonly testOutputHash?: string;
+  readonly verifyOutputHash?: string;
   readonly statefulPathMode: StatefulPathMode;
+  readonly statefulPolicyVersion?: string;
+  readonly statefulRulesetHash?: string;
+  readonly extraStatefulPatterns?: readonly string[];
   readonly writeAllowlist: readonly string[] | null;
   readonly statefulPathHits: readonly StatefulPathHit[];
   readonly touchedFiles: readonly string[];
+  readonly touchedFileChecks?: readonly TouchedFileCheck[];
   readonly warnings: readonly SafetyWarning[];
 }
 
@@ -280,6 +295,9 @@ export interface HeimdallConfig {
   readonly vertexProject?: string;
   readonly vertexLocation?: string;
   readonly ollamaBaseUrl?: string;
+  readonly openRouterBaseUrl?: string;
+  readonly openRouterSiteUrl?: string;
+  readonly openRouterAppName?: string;
   readonly maxIterations: number;
   readonly maxTokenBudget: number;
   readonly commandTimeoutMs: number;

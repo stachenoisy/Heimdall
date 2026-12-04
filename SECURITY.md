@@ -4,6 +4,7 @@
 
 | Version | Supported |
 | :--- | :--- |
+| `1.3.x` | Yes |
 | `1.2.x` | Yes |
 | `1.1.x` | Yes |
 | `1.0.x` | Yes |
@@ -23,15 +24,15 @@ Heimdall executes an autonomous LLM loop, MCP stdio server, webhook/Docker obser
 
 - **Target repositories are untrusted:** Files, filenames, symlinks, git metadata, and test outputs may attempt path traversal, secret exfiltration, command injection, or prompt injection.
 - **Model outputs & external triggers are untrusted:** LLM tool arguments, MCP JSON-RPC requests, webhook bodies, and Docker event payloads are treated as untrusted input and validated deterministically in code.
-- **Host credentials must stay isolated:** `GEMINI_API_KEY`, `GITHUB_TOKEN`, `HEIMDALL_WEBHOOK_SECRET`, and host cloud/CI tokens must never leak into target test subprocesses, `git` child processes, LLM prompts, terminal logs, PR bodies, or diagnostic reports.
+- **Host credentials must stay isolated:** `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GITHUB_TOKEN`, `HEIMDALL_WEBHOOK_SECRET`, and host cloud/CI tokens must never leak into target test subprocesses, `git` child processes, LLM prompts, terminal logs, PR bodies, or diagnostic reports.
 
 ## Deterministic Security Controls
 
-Heimdall enforces eleven boundary controls independent of model prompts:
+Heimdall enforces twelve boundary controls independent of model prompts:
 
 1. **Command Execution, Verify Gate & Environment Isolation (`LocalProcessRunner`, `DockerProcessRunner`, `verification.ts`):**
    - `run_tests` takes zero LLM arguments and executes only the operator-configured `testCommand`. An optional `verifyCommand` (`--verify-cmd`, defaulting to `testCommand`) runs as a regression gate once `testCommand` passes (`--verification-mode gate` blocks resolution on failure by default; `warn` records a structured warning). Narrow single-test/filtered commands emit explicit warnings in CLI output and reports.
-   - Subprocesses spawn from an empty environment allowlist (`env: {}` plus minimal system runtime variables and operator-approved `passEnv`), explicitly stripping `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GITHUB_TOKEN`, `HEIMDALL_WEBHOOK_SECRET`, and cloud/CI secret variables.
+   - Subprocesses spawn from an empty environment allowlist (`env: {}` plus minimal system runtime variables and operator-approved `passEnv`), explicitly stripping `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `GITHUB_TOKEN`, `HEIMDALL_WEBHOOK_SECRET`, and cloud/CI secret variables.
    - Timeouts and `AbortSignal` cancellations kill the entire process tree (`-pid` on POSIX, `taskkill /T /F` on Windows) or force-remove ephemeral Docker containers (`docker rm -f`).
    - Docker mode executes with `--network=none`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=128`, `--memory=512m`, `--cpus=1`, `--rm`, and a scoped `/workspace` bind mount.
    - **Honest scope boundary:** In `local` sandbox mode, side effects caused by the operator's test command itself (such as writing to a local database, cache, or untracked temp files) are not rolled back by `WorkspaceTransaction`. Use `--sandbox docker` for network-isolated verification.
@@ -46,7 +47,7 @@ Heimdall enforces eleven boundary controls independent of model prompts:
    - `WorkspaceTransaction` snapshots and rolls back workspace files, not external systems (applied database migrations, provisioned cloud resources, CI workflows, queue topologies, or production config stores).
    - `WriteScopeGuard` classifies writes against built-in and operator-configured stateful globs (`**/migrations/**`, `*.sql`, `*.prisma`, `**/infra/**`, `*.tf`, `Dockerfile*`, `docker-compose*`, `**/k8s/**`, `**/.github/workflows/**`, `**/queues/**`, production configs).
    - By default (`statefulPathMode: "block"`), any write matching a stateful path is refused (`StatefulPathBlockedError`), all prior edits in the run are rolled back, no PR is opened, and the run terminates with `outcome: "escalated"` (CLI exit code `3`).
-   - Operators may switch to `statefulPathMode: "flag"` to allow such edits while surfacing them in the `Safety & Verification Evidence` section of the PR body and diagnostic reports, or exempt specific paths via `statefulPathIgnore`.
+   - Operators may switch to `statefulPathMode: "flag"` to allow such edits while surfacing them in the `Safety & Verification Evidence` section of the PR body and diagnostic reports, or exempt specific paths via `statefulPathIgnore`. Every report records `statefulPolicyVersion` (`1.0.0`), `statefulRulesetHash` (SHA-256 of active rules and mode), SHA-256 execution output hashes, and per-file `Touched Files vs. Write Scope` checks.
 4. **Workspace Integrity & Transactional Rollback (`WorkspaceTransaction`):**
    - Every file mutation snapshots original bytes (or non-existence) before the first write using a bounded read (`<= policy.maxFileReadBytes`) and regular-file/no-symlink verification.
    - Snapshot keys are case-normalized on case-insensitive filesystems (`win32`, `darwin`) with canonical on-disk casing resolved via `realpath`, preventing case-variant path aliasing from overwriting the initial snapshot.
@@ -68,14 +69,17 @@ Heimdall enforces eleven boundary controls independent of model prompts:
    - `HeimdallMcpServer.start()` caps incoming JSON-RPC lines at `MAX_MCP_LINE_BYTES` (`1 MiB`), discarding oversized buffers before parsing to prevent heap exhaustion and logging diagnostics only to `stderr` so `stdout` framing stays clean.
    - `heimdall_run_tests` enforces `EmptyToolArgsSchema` (`z.object({}).strict()`), rejecting all client-supplied arguments and executing only the operator's configured `testCommand`.
    - All 8 MCP tools enforce `additionalProperties: false`, `PathGuard`, `WriteScopeGuard`, `WorkspaceTransaction`, and `SecretRedactor`.
-10. **Ollama Endpoint & Response Guards (`src/llm/ollama-provider.ts`, `src/config/loader.ts`):**
+10. **Ollama & OpenRouter Endpoint / Response Guards (`src/llm/ollama-provider.ts`, `src/llm/openrouter-provider.ts`, `src/config/loader.ts`):**
     - Validates `ollamaBaseUrl` as `http:` or `https:` with zero embedded `username:password@` credentials (`ConfigError` otherwise).
-    - Caps `/api/chat` response bodies at `4 MiB`, propagates `AbortSignal`, and redacts error payloads before raising `ProviderError`.
+    - Validates `openRouterBaseUrl` as `https:` (permitting plain `http:` only for loopback `127.0.0.1`/`localhost`/`::1` in tests), rejects embedded credentials, validates `openRouterSiteUrl`, rejects `\r`/`\n` in `HTTP-Referer` and `X-Title` headers, and redacts `OPENROUTER_API_KEY` on all errors.
+    - Caps `/api/chat` and `/chat/completions` response bodies at `4 MiB` (`4 KiB` for error bodies), propagates `AbortSignal`, and redacts error payloads before raising `ProviderError`.
 11. **Webhook & Docker Observer Containment (`src/observer/`):**
     - `loadObserverConfig` enforces `lstat` no-symlink, regular-file, and `64 KiB` size caps, plus `webhookSecret.length >= 16`.
     - `WebhookObserverServer` requires `Content-Type: application/json` (`415`), caps request bodies at `64 KiB` (`413`), verifies `X-Heimdall-Signature-256: sha256=<hex>` using `crypto.timingSafeEqual` (`401`), validates payloads with strict Zod v4 schemas accepting **no** filesystem paths or shell commands, and dispatches only to `Object.hasOwn(config.targets, targetId)` (`404` otherwise), setting `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
     - `DockerEventObserver` spawns `docker events` with `shell: false` and `buildIsolatedEnv()`, caps NDJSON lines at `32 KiB`, ignores clean exits (`exitCode === "0"`), and enqueues only containers whose `Actor.Attributes["heimdall.target"]` matches an allowlisted target.
+12. **Evidence Integrity & Provenance (`src/security/verification.ts`, `src/reporting/`):**
+    - Computes deterministic SHA-256 digests (`initialFailureHash`, `testOutputHash`, `verifyOutputHash`) of redacted execution outputs alongside `statefulPolicyVersion`, `statefulRulesetHash`, and per-file `Touched Files vs. Write Scope` checks so reviewers can verify scope compliance and reproduce escalation decisions.
 
 ## Verification & Audit Status
 
-The v1.0 security controls and v1.1 platform expansions are verified continuously through dedicated unit and integration test suites covering path traversal, symlink/hardlink rejection, environment secret stripping, process-tree cleanup, Docker hardening arguments, ReDoS-safe secret redaction, strict Zod validation, transactional rollback, HTML/CSP XSS containment, `git` argument/ref hardening, PR token redaction, MCP framing/tool lockdown, Ollama URL validation, and HMAC webhook timing-safe verification.
+The v1.0 security controls and v1.1-v1.3 platform expansions are verified continuously through dedicated unit and integration test suites covering path traversal, symlink/hardlink rejection, environment secret stripping, process-tree cleanup, Docker hardening arguments, ReDoS-safe secret redaction, strict Zod validation, transactional rollback, HTML/CSP XSS containment, `git` argument/ref hardening, PR token redaction, MCP framing/tool lockdown, Ollama/OpenRouter URL & header validation, and HMAC webhook timing-safe verification.

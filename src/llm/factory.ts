@@ -3,6 +3,7 @@ import type { SecretRedactor } from "../security/redactor.js";
 import type { HeimdallConfig } from "../types.js";
 import { GeminiProvider } from "./gemini-provider.js";
 import { OllamaProvider } from "./ollama-provider.js";
+import { OpenRouterProvider } from "./openrouter-provider.js";
 import type { LlmProvider } from "./provider.js";
 import { VertexProvider } from "./vertex-provider.js";
 
@@ -43,6 +44,23 @@ const providerRegistry = new Map<string, ProviderFactory>([
         baseUrl: config.ollamaBaseUrl,
         redactor,
       }),
+  ],
+  [
+    "openrouter",
+    (config, redactor) => {
+      if (!config.apiKey || config.apiKey.trim().length === 0) {
+        throw new ConfigError(
+          "OpenRouter API key (OPENROUTER_API_KEY or --api-key) is required when provider is 'openrouter'.",
+        );
+      }
+      return new OpenRouterProvider({
+        apiKey: config.apiKey,
+        baseUrl: config.openRouterBaseUrl,
+        siteUrl: config.openRouterSiteUrl,
+        appName: config.openRouterAppName,
+        redactor,
+      });
+    },
   ],
 ]);
 

@@ -23,6 +23,7 @@ import type {
   SafetySummary,
   SecurityEvent,
   StatefulPathHit,
+  TouchedFileCheck,
 } from "../types.js";
 import { BudgetTracker } from "./budget.js";
 import {
@@ -141,6 +142,9 @@ export class RepairEngine {
     if (process.env.GOOGLE_API_KEY) {
       extraSecrets.push(process.env.GOOGLE_API_KEY);
     }
+    if (process.env.OPENROUTER_API_KEY) {
+      extraSecrets.push(process.env.OPENROUTER_API_KEY);
+    }
     const redactor = new SecretRedactor(extraSecrets);
 
     this.emit({
@@ -194,9 +198,51 @@ export class RepairEngine {
     const verificationMode = this.config.verificationMode ?? "gate";
     const statefulPathHits: StatefulPathHit[] = [];
     let verifyGate: ExecutionResult | undefined;
+    let lastVerificationRun: ExecutionResult | undefined;
     let resolvedWithFailingVerify = false;
 
-    const buildSafety = (touchedFiles: readonly string[]): SafetySummary =>
+    const buildTouchedFileChecks = (touchedFiles: readonly string[]): TouchedFileCheck[] => {
+      const hitByPath = new Map<string, StatefulPathHit>();
+      for (const hit of statefulPathHits) {
+        const existing = hitByPath.get(hit.path);
+        if (!existing || (existing.action !== "blocked" && hit.action === "blocked")) {
+          hitByPath.set(hit.path, hit);
+        }
+      }
+
+      const uniquePaths = [...new Set([...touchedFiles, ...hitByPath.keys()])].sort((a, b) =>
+        a.localeCompare(b),
+      );
+
+      return uniquePaths.map((filePath) => {
+        const scopeCheck = writeScope.checkPath(filePath);
+        const hit = hitByPath.get(filePath);
+        const statefulStatus: TouchedFileCheck["statefulStatus"] = hit
+          ? hit.action === "blocked"
+            ? "blocked"
+            : "flagged"
+          : scopeCheck.statefulPattern
+            ? "flagged"
+            : "clean";
+        const matchedStatefulPattern = hit?.pattern ?? scopeCheck.statefulPattern;
+
+        return {
+          path: filePath,
+          allowlistStatus: scopeCheck.allowlistStatus,
+          ...(scopeCheck.matchedAllowlistPattern !== undefined
+            ? { matchedAllowlistPattern: scopeCheck.matchedAllowlistPattern }
+            : {}),
+          statefulStatus,
+          ...(matchedStatefulPattern !== undefined ? { matchedStatefulPattern } : {}),
+        };
+      });
+    };
+
+    const buildSafety = (
+      touchedFiles: readonly string[],
+      initialResult: ExecutionResult,
+      finalTestRun?: ExecutionResult,
+    ): SafetySummary =>
       buildSafetySummary({
         sandboxMode: runner.mode,
         testCommand: redactor.redact(this.config.testCommand),
@@ -204,10 +250,16 @@ export class RepairEngine {
         verifyCommandExplicit,
         verificationMode,
         verifyGate,
+        initialFailure: initialResult,
+        finalTestRun,
         statefulPathMode: scope.mode,
+        statefulPolicyVersion: scope.policyVersion,
+        statefulRulesetHash: scope.rulesetHash,
+        extraStatefulPatterns: scope.extraStatefulPatterns,
         writeAllowlist: scope.allowlist,
         statefulPathHits,
         touchedFiles,
+        touchedFileChecks: buildTouchedFileChecks(touchedFiles),
         resolvedWithFailingVerify,
       });
 
@@ -261,7 +313,7 @@ export class RepairEngine {
         patches: [],
         totals: budget.getTotals(),
         securityEvents: [],
-        safety: buildSafety([]),
+        safety: buildSafety([], initialFailure, initialFailure),
       };
       this.emit({ type: "run:complete", report });
       return report;
@@ -463,6 +515,7 @@ export class RepairEngine {
             signal: this.signal,
           });
           verificationRun = redactExecution(rawVerify, redactor);
+          lastVerificationRun = verificationRun;
           this.emit({
             type: "verify:result",
             cycle,
@@ -608,7 +661,11 @@ export class RepairEngine {
       patches,
       totals: budget.getTotals(),
       securityEvents,
-      safety: buildSafety(patches.map((patch) => patch.path)),
+      safety: buildSafety(
+        patches.map((patch) => patch.path),
+        initialFailure,
+        finalVerification ?? lastVerificationRun,
+      ),
     };
 
     this.emit({ type: "run:complete", report });
